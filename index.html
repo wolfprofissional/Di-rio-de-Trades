@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1d2bd8">
+<title>Diário de Trades · Acesso</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231d2bd8'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia' font-size='17' fill='white'%3ED%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spectral:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="login">
+  <section class="art">
+    <div class="brand"><span class="mark">D</span>Diário de Trades</div>
+    <div>
+      <h1>Cada dia pintado pelo seu resultado.</h1>
+      <p>Seus trades do MT5, o calendário da conta, a régua até a meta e os padrões que só aparecem quando tudo fica registrado.</p>
+    </div>
+    <div class="mini" aria-hidden="true" id="mini"></div>
+  </section>
+
+  <form id="f" autocomplete="on">
+    <h2 id="ftitle">Entrar</h2>
+    <p class="mute" id="fsub" style="margin:-6px 0 4px">Acesso restrito à dona do diário.</p>
+    <div id="loginFields">
+      <label>E-mail<input type="email" id="email" autocomplete="username" required></label>
+    </div>
+    <label id="pwWrap">Senha<input type="password" id="pw" autocomplete="current-password" required></label>
+    <div class="err" id="err" role="alert"></div>
+    <button class="primary" type="submit" id="go">Entrar</button>
+    <button type="button" id="forgot" style="border:0;background:none;color:var(--acc);min-height:32px">Esqueci a senha</button>
+    <div class="demo" id="notConf" hidden>
+      <span>Este site ainda não está ligado ao banco de dados. Siga o passo a passo do README para ativar o login.</span>
+      <button type="button" id="demo">Ver demonstração neste navegador</button>
+    </div>
+  </form>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="assets/config.js"></script>
+<script src="assets/db.js"></script>
+<script>
+{
+  const $ = s => document.querySelector(s);
+  // desenho do calendário decorativo
+  const vals = [32, -18, 0, 61, -25, 44, 90, -30, 0, 22, -12, 56, 0, 38, -26];
+  $('#mini').innerHTML = vals.map((v, i) => `<span class="${v > 0 ? 'g' : v < 0 ? 'r' : ''}" style="--a:${14 + Math.abs(v) / 90 * 34}%">${i + 3}</span>`).join('');
+
+  let mode = 'login';
+  const err = t => { $('#err').textContent = t || ''; };
+  const setMode = m => {
+    mode = m;
+    $('#loginFields').hidden = m === 'newpw';
+    $('#pwWrap').hidden = m === 'forgot';
+    $('#pw').required = m !== 'forgot';
+    $('#ftitle').textContent = m === 'forgot' ? 'Recuperar senha' : m === 'newpw' ? 'Nova senha' : 'Entrar';
+    $('#go').textContent = m === 'forgot' ? 'Enviar link por e-mail' : m === 'newpw' ? 'Salvar nova senha' : 'Entrar';
+    $('#forgot').textContent = m === 'login' ? 'Esqueci a senha' : 'Voltar para o login';
+    $('#pw').autocomplete = m === 'newpw' ? 'new-password' : 'current-password';
+    err('');
+  };
+
+  (async () => {
+    if (!DB.configured) { $('#notConf').hidden = false; $('#go').disabled = true; $('#forgot').hidden = true; return; }
+    DB.onRecovery(() => setMode('newpw'));
+    if (location.hash.includes('type=recovery')) return;
+    const s = await DB.session();
+    if (s && !s.demo) location.replace('diario.html');
+  })();
+
+  $('#forgot').onclick = () => setMode(mode === 'login' ? 'forgot' : 'login');
+  $('#demo').onclick = () => { DB.startDemo(); location.href = 'diario.html'; };
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault(); err(''); const b = $('#go'); b.disabled = true;
+    try {
+      if (mode === 'login') { await DB.signIn($('#email').value.trim(), $('#pw').value); location.replace('diario.html'); return; }
+      if (mode === 'forgot') { await DB.resetPassword($('#email').value.trim()); err(''); $('#fsub').textContent = 'Se o e-mail estiver cadastrado, o link de recuperação chega em instantes.'; }
+      if (mode === 'newpw') { if ($('#pw').value.length < 8) throw new Error('short'); await DB.setPassword($('#pw').value); location.replace('diario.html'); return; }
+    } catch (x) {
+      const m = String(x && x.message || '');
+      err(m === 'short' ? 'Use pelo menos 8 caracteres.' : /invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /rate/i.test(m) ? 'Muitas tentativas. Aguarde um pouco.' : 'Não foi possível concluir agora. Tente de novo.');
+    }
+    b.disabled = false;
+  });
+}
+</script>
+</body>
+</html>

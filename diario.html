@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1d2bd8">
+<title>Diário de Trades</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231d2bd8'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia' font-size='17' fill='white'%3ED%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spectral:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top"><div class="in">
+  <div class="brand"><span class="mark">D</span><span class="hide-sm">Diário de Trades</span></div>
+  <nav class="tabs" id="tabs">
+    <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
+  </nav>
+  <div class="side" style="margin-left:auto">
+    <span class="who" id="who"></span>
+    <label class="btn primary" title="Arquivo do robô (diario_trades.csv), relatório do MT5 (.html) ou backup (.json)">Importar<input type="file" id="file" accept=".csv,.htm,.html,.txt,.json"></label>
+  </div>
+</div></header>
+
+<main>
+  <div class="note" id="note" hidden style="margin-bottom:14px"></div>
+
+  <!-- filtros compartilhados -->
+  <div id="filterBar">
+    <div class="head">
+      <div><h1 id="vtitle">Painel</h1><div class="mute" id="acct"></div></div>
+      <div class="seg" id="period"><button data-p="month" class="on">Este mês</button><button data-p="30">30 dias</button><button data-p="90">90 dias</button><button data-p="all">Tudo</button></div>
+    </div>
+    <div class="filters">
+      <select id="fStrat" aria-label="Estratégia"></select>
+      <select id="fGrade" aria-label="Nota"><option value="">Todas as notas</option><option>A</option><option>B</option><option value="-">Sem nota</option></select>
+      <select id="fDir" aria-label="Direção"><option value="">Compra e venda</option><option value="buy">Só compra</option><option value="sell">Só venda</option></select>
+      <select id="fPlan" aria-label="Seguiu o plano"><option value="">Seguiu o plano: todos</option><option>Sim</option><option>Não</option></select>
+      <select id="fSym" aria-label="Ativo"></select>
+    </div>
+  </div>
+
+  <!-- painel -->
+  <section id="v-painel" class="view">
+    <div class="ruler card" style="background:none;padding:0">
+      <div class="bal"><b id="bal">$0,00</b><span id="chg" style="font-weight:600"></span></div>
+      <div class="track"><div class="start" id="start"></div><div class="dot" id="dot"></div></div>
+      <div class="ends"><span>Limite de perda<strong id="floor"></strong><em id="room" style="font-style:normal"></em></span><span>Meta da fase<strong id="target"></strong><em id="left" style="font-style:normal"></em></span></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><h3>Resultado acumulado</h3><div class="fig"><svg id="cEq" role="img" aria-label="Resultado acumulado"></svg></div></div>
+      <div class="card"><h3>Resultado por dia</h3><div class="fig"><svg id="cDay" role="img" aria-label="Resultado por dia"></svg></div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0" id="miniTitle"></h3><a href="#calendario">Abrir calendário</a></div><div id="miniCal"></div></div>
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Últimas operações</h3><a href="#trades">Ver todas</a></div><div id="recent"></div></div>
+    </div>
+  </section>
+
+  <!-- calendário -->
+  <section id="v-calendario" class="view" hidden>
+    <div class="head" style="margin-top:-4px">
+      <div class="seg" id="calViews"><button data-v="month" class="on">Mês</button><button data-v="week">Semana</button><button data-v="day">Dia</button></div>
+      <div class="nav"><button id="prev" aria-label="Anterior">‹</button><h2 id="calTitle"></h2><button id="next" aria-label="Próximo">›</button><button id="today">Hoje</button></div>
+    </div>
+    <div class="kpis" id="calKpis"></div>
+    <div id="cal"></div>
+    <h2 style="margin:28px 0 8px">Operações do período</h2>
+    <div id="calList"></div>
+  </section>
+
+  <!-- trades -->
+  <section id="v-trades" class="view" hidden>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <input type="search" id="q" placeholder="Buscar nas observações, ativo, estratégia…" style="flex:1;min-width:200px">
+      <button id="add">+ Adicionar trade</button>
+    </div>
+    <div class="scroll"><table id="tbl"><thead><tr><th>Data</th><th class="hide-sm">Hora</th><th class="hide-sm">Ativo</th><th>Lado</th><th>Estratégia</th><th class="hide-sm">Nota</th><th class="n hide-sm">Lote</th><th class="n hide-sm">Stop</th><th class="n">R</th><th class="n">Resultado</th></tr></thead><tbody></tbody></table></div>
+    <div id="tblEmpty"></div>
+  </section>
+
+  <!-- relatórios -->
+  <section id="v-relatorios" class="view" hidden>
+    <div class="kpis" id="repKpis"></div>
+    <div class="grid g2" style="margin-bottom:16px">
+      <div class="card"><h3>Por estratégia</h3><div class="scroll" id="byStrat"></div></div>
+      <div class="card"><h3>Por nota e disciplina</h3><div class="scroll" id="byGrade"></div></div>
+    </div>
+    <div class="grid g3">
+      <div class="card"><h3>Dia da semana</h3><div class="bars" id="byDow"></div></div>
+      <div class="card"><h3>Horário de entrada (Brasília)</h3><div class="bars" id="byHour"></div></div>
+      <div class="card"><h3>Compra × venda</h3><div class="bars" id="byDir"></div></div>
+    </div>
+  </section>
+
+  <!-- ajustes -->
+  <section id="v-ajustes" class="view" hidden>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Conta</h3>
+        <div class="cfg">
+          <label>Nome da conta<input type="text" data-k="name"></label>
+          <label>Saldo inicial ($)<input type="number" step="0.01" data-k="start"></label>
+          <label>Meta (%)<input type="number" step="0.1" data-k="targetPct"></label>
+          <label>Perda diária (%)<input type="number" step="0.1" data-k="dailyPct"></label>
+          <label>Perda total (%)<input type="number" step="0.1" data-k="maxPct"></label>
+          <label>$ por ponto com 1 lote<input type="number" step="0.01" data-k="pv"></label>
+          <label>Agrupar entradas em até (min)<input type="number" step="1" data-k="groupMin"></label>
+          <label>Fuso do servidor no relatório (UTC+)<input type="number" step="1" data-k="srvOff"></label>
+        </div>
+        <p class="help" style="margin:12px 0 0">As alterações são salvas sozinhas.</p>
+      </div>
+      <div class="card">
+        <h3>Importar e exportar</h3>
+        <p class="help">Use o botão <b>Importar</b> no topo para trazer: o arquivo do robô <i>Diario_Gravador</i> (MT5 → Arquivo → Abrir pasta de dados → MQL5 → Files → <i>diario_trades.csv</i>), o relatório do MT5 (aba Histórico → botão direito → Relatório → HTML) ou um backup <i>.json</i>. Reimportar não apaga as notas que você já deu.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="export">Baixar backup (.json)</button></div>
+        <h3 style="margin-top:22px">Segurança</h3>
+        <div id="pwBox" class="cfg"><label>Nova senha<input type="password" id="newPw" autocomplete="new-password" minlength="8"></label></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button id="savePw">Trocar senha</button><button id="logout" class="danger">Sair</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom" id="bottom">
+  <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
+</nav>
+
+<dialog id="dlg"><form class="dlg" method="dialog" id="dform">
+  <h2 id="dTitle"></h2><div class="mute" id="dSub"></div>
+  <div class="facts" id="dFacts"></div>
+  <div class="form" id="manual" hidden>
+    <label>Data<input type="date" id="mDate"></label>
+    <label>Hora de entrada (Brasília)<input type="time" id="mTime" value="11:45"></label>
+    <label>Direção<select id="mDir"><option value="buy">Compra</option><option value="sell">Venda</option></select></label>
+    <label>Ativo<input type="text" id="mSym" value="NDX100"></label>
+    <label>Entrada<input type="number" step="0.01" id="mOp" inputmode="decimal"></label>
+    <label>Stop<input type="number" step="0.01" id="mSl" inputmode="decimal"></label>
+    <label>Saída<input type="number" step="0.01" id="mCp" inputmode="decimal"></label>
+    <label>Lote<input type="number" step="0.01" id="mVol" value="0.01" inputmode="decimal"></label>
+    <label class="full">Resultado em $ (com comissão)<input type="number" step="0.01" id="mPnl" inputmode="decimal"></label>
+  </div>
+  <div class="form">
+    <label>Estratégia<select id="eStrat"></select></label>
+    <label>Nota<select id="eGrade"><option value="">Sem nota</option><option>A</option><option>B</option></select></label>
+    <label>Vela<select id="eCandle"><option value="">–</option><option>Engolfo</option><option>Corpo cheio</option><option>Pin bar</option><option>Outro</option></select></label>
+    <label>Seguiu o plano?<select id="ePlan"><option value="">–</option><option>Sim</option><option>Não</option></select></label>
+    <label class="full">Observações<textarea id="eNotes" rows="3" placeholder="O que viu, o que sentiu, o que faria diferente"></textarea></label>
+  </div>
+  <div class="acts"><button type="button" class="danger grow" id="dDel">Excluir</button><button type="button" id="dClose">Fechar</button><button type="submit" class="primary" id="dSave">Salvar</button></div>
+</form></dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="assets/config.js"></script>
+<script src="assets/db.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
