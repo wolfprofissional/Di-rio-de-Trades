@@ -339,13 +339,23 @@ $('#file').onchange = async e => {
 
 /* ── saques ── */
 const brl = n => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const WD = { pct: 80, fee: 3, fx: 5.4, spread: 1.5, tax: 0 };
-const wcfg = () => ({ ...WD, ...(cfg.wd || {}) });
+const WD = { pct: 80, fee: 3, fx: 5.4, spread: 0.6, taxMode: 'auto' };
+const wcfg = () => { const w = { ...WD, ...(cfg.wd || {}) }; if (w.spread === 1.5) w.spread = 0.6; if (!w.taxMode) w.taxMode = 'auto'; return w; };
+/* IRPF mensal 2026 (Lei 15.270/2025): tabela progressiva + redutor até R$ 7.350 */
+function irMes(b) {
+  if (b <= 0) return 0;
+  const r = b; b = Math.max(0, b - 607.20); /* desconto simplificado mensal */
+  const t = b <= 2428.80 ? 0 : b <= 2826.65 ? b * .075 - 182.16 : b <= 3751.05 ? b * .15 - 394.16 : b <= 4664.68 ? b * .225 - 675.49 : b * .275 - 908.73;
+  const red = r <= 5000 ? 312.89 : r <= 7350 ? 978.62 - .133145 * r : 0;
+  return Math.max(0, t - Math.max(0, red));
+}
 const todayKey = () => keyOf(Date.now());
 function wCalc() {
-  const g = num($('#wGross').value), p = num($('#wPct').value) / 100, fee = num($('#wFee').value), fx = num($('#wFx').value), sp = num($('#wSpread').value) / 100, tx = num($('#wTax').value) / 100;
-  const firm = g * (1 - p), mine = g * p, usdt = Math.max(0, mine - fee), brut = usdt * fx, spc = brut * sp, afterSp = brut - spc, tax = afterSp * tx, net = afterSp - tax;
-  return { g, p, fee, fx, sp, tx, firm, mine, usdt, brut, spc, tax, net };
+  const g = num($('#wGross').value), p = num($('#wPct').value) / 100, fee = num($('#wFee').value), fx = num($('#wFx').value), sp = num($('#wSpread').value) / 100, auto = $('#wTaxMode').value === 'auto';
+  const firm = g * (1 - p), mine = g * p, usdt = Math.max(0, mine - fee), brut = usdt * fx, spc = brut * sp, afterSp = brut - spc;
+  const mes = ($('#wDate').value || todayKey()).slice(0, 7), prev = (cfg.saques || []).filter(x => x.date.slice(0, 7) === mes).reduce((s, x) => s + (x.base || 0), 0), base = mine * fx;
+  const tax = auto ? irMes(prev + base) - irMes(prev) : 0, net = afterSp - tax;
+  return { g, p, fee, fx, sp, firm, mine, usdt, brut, spc, tax, net, base, prev, auto, mes };
 }
 function wShow() {
   const c = wCalc();
@@ -359,29 +369,31 @@ function wShow() {
     ['USDT que chega na Coinbase', fmt(c.usdt), 'tot'],
     [`Convertido a R$ ${c.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`, brl(c.brut), 'tot'],
     [`Taxa na venda do USDT (${(c.sp * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.spc), 'sub'],
-    [`Imposto (${(c.tx * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.tax), 'sub'],
+    ...(c.auto && c.prev > 0 ? [[`Já recebido no mês (para o imposto): ${brl(c.prev)}`, '', 'info']] : []),
+    ...(c.auto ? [[c.tax > 0 ? `Imposto (carnê-leão, ${Math.round(c.tax / (c.base || 1) * 1000) / 10}% deste saque)` : `Imposto (carnê-leão): isento, o mês soma ${brl(c.prev + c.base)}`, c.tax > 0 ? '−' + brl(c.tax) : 'R$ 0,00', c.tax > 0 ? 'sub' : 'info']] : []),
     ['Líquido no seu bolso', brl(c.net), 'tot']
   ].filter(r => !(r[2] === 'sub' && /−(\$|R\$ )0,00$/.test(r[1])));
   $('#wSteps').innerHTML = rows.map(r => `<div class="${r[2]}"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`).join('');
 }
-function wInit() { const w = wcfg(); $('#wPct').value = w.pct; $('#wFee').value = w.fee; $('#wFx').value = w.fx; $('#wSpread').value = w.spread; $('#wTax').value = w.tax; }
+function wInit() { const w = wcfg(); $('#wPct').value = w.pct; $('#wFee').value = w.fee; $('#wFx').value = w.fx; $('#wSpread').value = w.spread; $('#wTaxMode').value = w.taxMode; }
 function rSaques() {
   if (!$('#wGross').value) { const prof = trades.reduce((a, t) => a + net(t), 0); $('#wGross').value = prof > 50 ? prof.toFixed(2) : 100; }
   if (!$('#wDate').value) $('#wDate').value = todayKey();
   wShow();
   const list = (cfg.saques || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   const tU = list.reduce((s, x) => s + x.usdt, 0), tR = list.reduce((s, x) => s + x.net, 0), tG = list.reduce((s, x) => s + x.gross, 0);
-  $('#wKpis').innerHTML = kpiHTML([['Saques', String(list.length)], ['Total pedido', fmt(tG)], ['Seu líquido em USDT', fmt(tU), 'pos'], ['No bolso em R$', brl(tR), 'pos']]);
+  const tT = list.reduce((s, x) => s + (x.tax || 0), 0);
+  $('#wKpis').innerHTML = kpiHTML([['Saques', String(list.length)], ['Total pedido', fmt(tG)], ['Seu líquido em USDT', fmt(tU), 'pos'], ['No bolso em R$', brl(tR), 'pos'], ['Imposto (carnê-leão)', brl(tT)]]);
   $('#wEmpty').hidden = list.length > 0;
   $('#wTbl').hidden = !list.length;
   $('#wTbl tbody').innerHTML = list.map(x => `<tr><td>${esc(dShort(x.date))} ${esc(x.date.slice(0, 4))}<br><small class="mute">${fmt(x.usdt)} USDT · dólar ${esc(x.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}</small></td><td class="n">${fmt(x.gross)}</td><td class="n pos">${brl(x.net)}</td><td class="n"><button type="button" class="danger" data-wdel="${esc(x.id)}" aria-label="Apagar saque" title="Apagar">✕</button></td></tr>`).join('');
 }
 let wst;
 function wPersist() {
-  cfg.wd = { pct: num($('#wPct').value), fee: num($('#wFee').value), fx: num($('#wFx').value), spread: num($('#wSpread').value), tax: num($('#wTax').value) };
+  cfg.wd = { pct: num($('#wPct').value), fee: num($('#wFee').value), fx: num($('#wFx').value), spread: num($('#wSpread').value), taxMode: $('#wTaxMode').value };
   clearTimeout(wst); wst = setTimeout(() => DB.saveSettings({ ...cfg }).catch(() => {}), 900);
 }
-['#wGross', '#wPct', '#wFee', '#wFx', '#wSpread', '#wTax'].forEach(s => $(s).addEventListener('input', () => { wShow(); if (s !== '#wGross') wPersist(); }));
+['#wGross', '#wPct', '#wFee', '#wFx', '#wSpread', '#wTaxMode', '#wDate'].forEach(s => $(s).addEventListener(s === '#wTaxMode' ? 'change' : 'input', () => { wShow(); if (s !== '#wGross' && s !== '#wDate') wPersist(); }));
 async function wRate(quiet) {
   const info = $('#wRateInfo');
   try {
@@ -396,9 +408,9 @@ $('#wRate').onclick = () => wRate(false);
 $('#wSave').onclick = async () => {
   const c = wCalc(), date = $('#wDate').value;
   if (!(c.g > 0) || !date) { toast('Informe o valor e a data do saque.'); return; }
-  const item = { id: Date.now().toString(36), date, gross: c.g, pct: c.p * 100, fee: c.fee, usdt: c.usdt, fx: c.fx, spread: c.sp * 100, tax: c.tx * 100, net: c.net };
+  const item = { id: Date.now().toString(36), date, gross: c.g, pct: c.p * 100, fee: c.fee, usdt: c.usdt, fx: c.fx, spread: c.sp * 100, base: c.base, tax: c.tax, net: c.net };
   cfg.saques = [...(cfg.saques || []), item];
-  try { await DB.saveSettings({ ...cfg }); render(); toast('Saque registrado.'); } catch (e) { cfg.saques = cfg.saques.filter(x => x !== item); toast('Não consegui salvar. Tente de novo.'); }
+  try { await DB.saveSettings({ ...cfg }); $('#wGross').value = ''; render(); toast('Saque registrado.'); } catch (e) { cfg.saques = cfg.saques.filter(x => x !== item); toast('Não consegui salvar. Tente de novo.'); }
 };
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-wdel]'); if (!b) return;

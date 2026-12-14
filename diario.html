@@ -106,7 +106,7 @@
           <label>Taxa da rede ($)<input type="number" step="0.01" min="0" id="wFee" inputmode="decimal"></label>
           <label>Dólar (R$)<input type="number" step="0.0001" min="0" id="wFx" inputmode="decimal"></label>
           <label>Taxa na venda do USDT (%)<input type="number" step="0.1" min="0" id="wSpread" inputmode="decimal"></label>
-          <label>Imposto (%)<input type="number" step="0.1" min="0" id="wTax" inputmode="decimal"></label>
+          <label>Imposto<select id="wTaxMode"><option value="auto">Carnê-leão automático</option><option value="off">Não calcular</option></select></label>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><button type="button" id="wRate">Atualizar dólar agora</button><span class="help" id="wRateInfo"></span></div>
         <div class="wbig"><small>Líquido no seu bolso</small><b id="wNet">–</b><span id="wNetUsd" class="mute"></span></div>
@@ -118,7 +118,8 @@
         <div class="kpis" id="wKpis" style="margin-bottom:12px"></div>
         <div class="scroll"><table id="wTbl"><thead><tr><th>Data</th><th class="n">Pedido</th><th class="n">Em R$</th><th></th></tr></thead><tbody></tbody></table></div>
         <p class="help" id="wEmpty">Nenhum saque registrado ainda. Faça a conta ao lado e toque em <b>Registrar este saque</b> quando o dinheiro cair.</p>
-        <p class="help">A taxa da rede ERC-20 varia com o movimento da Ethereum; confira o valor exato no recibo da FundingPips. A taxa na venda é o que a Coinbase cobra para trocar USDT por real (spread + tarifa), e aparece na tela de venda antes de confirmar. Imposto: confirme com o seu contador.</p>
+        <p class="help"><b>Taxas.</b> A taxa da rede ERC-20 varia com o movimento da Ethereum; o valor exato está no recibo da FundingPips. Os 0,6% são a taxa da Coinbase no modo Advanced (ordem a mercado). No modo simples, ela cobra uns 2% mais R$ 3,99 por venda. O PIX para o banco é grátis.</p>
+        <p class="help"><b>Imposto.</b> O saque de mesa estrangeira entra como rendimento do exterior: carnê-leão mensal, pela tabela progressiva de 2026. Até R$ 5.000 no mês não há imposto; de R$ 5.000 a R$ 7.350 há desconto parcial; acima disso, até 27,5%. A conta soma todos os saques registrados no mesmo mês e considera só a renda da mesa: se você tiver outra renda de pessoa física sem desconto na fonte, o imposto pode ser maior. O DARF vence no último dia útil do mês seguinte. Confirme com o seu contador.</p>
       </div>
     </div>
   </section>

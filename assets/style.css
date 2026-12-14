@@ -136,7 +136,7 @@ dialog::backdrop{background:rgba(10,12,25,.45)}
 .wsteps{display:grid;gap:0;font-variant-numeric:tabular-nums}
 .wsteps div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}
 .wsteps div span:last-child{text-align:right;font-weight:600}
-.wsteps .tot{font-weight:600}.wsteps .sub span:first-child{color:var(--mute)}
+.wsteps .tot{font-weight:600}.wsteps .info span{color:var(--win)}.wsteps .sub span:first-child{color:var(--mute)}
 [hidden]{display:none!important}
 .bottom{display:none}
 @media(max-width:900px){.g2,.g3{grid-template-columns:minmax(0,1fr)}}
