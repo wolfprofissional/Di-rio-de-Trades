@@ -15,7 +15,7 @@
 <header class="top"><div class="in">
   <div class="brand"><span class="mark">D</span><span class="hide-sm">Diário de Trades</span></div>
   <nav class="tabs" id="tabs">
-    <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
+    <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#saques" data-v="saques">Saques</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
   </nav>
   <div class="side" style="margin-left:auto">
     <span class="who" id="who"></span>
@@ -95,6 +95,34 @@
     </div>
   </section>
 
+  <!-- saques -->
+  <section id="v-saques" class="view" hidden>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Quanto chega no seu bolso</h3>
+        <div class="cfg">
+          <label>Saque pedido na mesa ($)<input type="number" step="0.01" min="0" id="wGross" inputmode="decimal"></label>
+          <label>Sua parte (%)<input type="number" step="1" min="0" max="100" id="wPct" inputmode="decimal"></label>
+          <label>Taxa da rede ($)<input type="number" step="0.01" min="0" id="wFee" inputmode="decimal"></label>
+          <label>Dólar (R$)<input type="number" step="0.0001" min="0" id="wFx" inputmode="decimal"></label>
+          <label>Taxa na venda do USDT (%)<input type="number" step="0.1" min="0" id="wSpread" inputmode="decimal"></label>
+          <label>Imposto (%)<input type="number" step="0.1" min="0" id="wTax" inputmode="decimal"></label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><button type="button" id="wRate">Atualizar dólar agora</button><span class="help" id="wRateInfo"></span></div>
+        <div class="wbig"><small>Líquido no seu bolso</small><b id="wNet">–</b><span id="wNetUsd" class="mute"></span></div>
+        <div id="wSteps" class="wsteps"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><label style="flex:1;min-width:160px">Data do saque<input type="date" id="wDate"></label><button type="button" class="primary" id="wSave" style="align-self:end">Registrar este saque</button></div>
+      </div>
+      <div class="card">
+        <h3>Saques registrados</h3>
+        <div class="kpis" id="wKpis" style="margin-bottom:12px"></div>
+        <div class="scroll"><table id="wTbl"><thead><tr><th>Data</th><th class="n">Pedido</th><th class="n">Em R$</th><th></th></tr></thead><tbody></tbody></table></div>
+        <p class="help" id="wEmpty">Nenhum saque registrado ainda. Faça a conta ao lado e toque em <b>Registrar este saque</b> quando o dinheiro cair.</p>
+        <p class="help">A taxa da rede ERC-20 varia com o movimento da Ethereum; confira o valor exato no recibo da FundingPips. A taxa na venda é o que a Coinbase cobra para trocar USDT por real (spread + tarifa), e aparece na tela de venda antes de confirmar. Imposto: confirme com o seu contador.</p>
+      </div>
+    </div>
+  </section>
+
   <!-- ajustes -->
   <section id="v-ajustes" class="view" hidden>
     <div class="grid g2">
@@ -125,7 +153,7 @@
 </main>
 
 <nav class="bottom" id="bottom">
-  <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
+  <a href="#painel" data-v="painel">Painel</a><a href="#calendario" data-v="calendario">Calendário</a><a href="#trades" data-v="trades">Trades</a><a href="#relatorios" data-v="relatorios">Relatórios</a><a href="#saques" data-v="saques">Saques</a><a href="#ajustes" data-v="ajustes">Ajustes</a>
 </nav>
 
 <dialog id="dlg"><form class="dlg" method="dialog" id="dform">

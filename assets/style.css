@@ -129,6 +129,14 @@ dialog::backdrop{background:rgba(10,12,25,.45)}
 .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 .acts .grow{margin-right:auto}
 .toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:60;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:calc(100% - 32px)}
+.wbig{margin:18px 0 6px;padding:14px 16px;background:var(--bg);border-radius:14px}
+.wbig small{display:block;color:var(--mute);font-size:13px}
+.wbig b{display:block;font:600 clamp(30px,5vw,40px)/1.1 Spectral,Georgia,serif;color:var(--win);font-variant-numeric:tabular-nums}
+.wbig span{font-size:14px}
+.wsteps{display:grid;gap:0;font-variant-numeric:tabular-nums}
+.wsteps div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.wsteps div span:last-child{text-align:right;font-weight:600}
+.wsteps .tot{font-weight:600}.wsteps .sub span:first-child{color:var(--mute)}
 [hidden]{display:none!important}
 .bottom{display:none}
 @media(max-width:900px){.g2,.g3{grid-template-columns:minmax(0,1fr)}}

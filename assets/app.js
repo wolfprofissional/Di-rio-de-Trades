@@ -149,19 +149,19 @@ function fillSel(sel, first, items, val) {
   const s = $(sel), h = `<option value="">${first}</option>` + items.map(i => Array.isArray(i) ? `<option value="${esc(i[0])}">${esc(i[1])}</option>` : `<option>${esc(i)}</option>`).join('');
   if (s.dataset.h !== h) { s.innerHTML = h; s.dataset.h = h; } s.value = val;
 }
-const TITLES = { painel: 'Painel', calendario: 'Calendário', trades: 'Trades', relatorios: 'Relatórios', ajustes: 'Ajustes' };
+const TITLES = { painel: 'Painel', calendario: 'Calendário', trades: 'Trades', relatorios: 'Relatórios', saques: 'Saques', ajustes: 'Ajustes' };
 function render() {
   $$('.view').forEach(s => s.hidden = s.id !== 'v-' + view);
   $$('#tabs a, #bottom a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
   $('#vtitle').textContent = TITLES[view];
   $('#acct').textContent = cfg.name || '';
-  $('#period').hidden = view === 'calendario' || view === 'ajustes';
-  $('.filters').hidden = view === 'ajustes';
+  $('#period').hidden = view === 'calendario' || view === 'ajustes' || view === 'saques';
+  $('.filters').hidden = view === 'ajustes' || view === 'saques';
   $$('#period button').forEach(b => b.classList.toggle('on', b.dataset.p === period));
   fillSel('#fSym', 'Todos os ativos', [...new Set(trades.map(t => t.sym).filter(Boolean))].sort(), F.sym);
   fillSel('#fStrat', 'Todas as estratégias', [...STRATS, ['-', 'Sem estratégia']], F.strat);
   const all = ops(), fl = all.filter(pass), pr = periodRange(), pv = stats(fl.filter(o => inRange(o, pr)));
-  ({ painel: () => rPainel(all, fl, pv), calendario: () => rCal(fl), trades: () => rTrades(fl.filter(o => inRange(o, pr))), relatorios: () => rRep(pv), ajustes: rAjustes })[view]();
+  ({ painel: () => rPainel(all, fl, pv), calendario: () => rCal(fl), trades: () => rTrades(fl.filter(o => inRange(o, pr))), relatorios: () => rRep(pv), saques: rSaques, ajustes: rAjustes })[view]();
 }
 function rPainel(all, fl, pv) {
   const bal = cfg.start + all.reduce((a, o) => a + o.net, 0), pnl = bal - cfg.start;
@@ -336,6 +336,77 @@ $('#file').onchange = async e => {
   } catch (x) { note(''); toast('Não consegui importar esse arquivo.'); }
 };
 
+
+/* ── saques ── */
+const brl = n => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const WD = { pct: 80, fee: 3, fx: 5.4, spread: 1.5, tax: 0 };
+const wcfg = () => ({ ...WD, ...(cfg.wd || {}) });
+const todayKey = () => keyOf(Date.now());
+function wCalc() {
+  const g = num($('#wGross').value), p = num($('#wPct').value) / 100, fee = num($('#wFee').value), fx = num($('#wFx').value), sp = num($('#wSpread').value) / 100, tx = num($('#wTax').value) / 100;
+  const firm = g * (1 - p), mine = g * p, usdt = Math.max(0, mine - fee), brut = usdt * fx, spc = brut * sp, afterSp = brut - spc, tax = afterSp * tx, net = afterSp - tax;
+  return { g, p, fee, fx, sp, tx, firm, mine, usdt, brut, spc, tax, net };
+}
+function wShow() {
+  const c = wCalc();
+  $('#wNet').textContent = brl(c.net);
+  $('#wNetUsd').textContent = c.g > 0 ? `${fmt(c.usdt)} em USDT · você fica com ${Math.round(c.g ? c.net / (c.g * c.fx || 1) * 100 : 0)}% do valor pedido` : '';
+  const rows = [
+    ['Saque pedido na mesa', fmt(c.g), 'tot'],
+    [`Parte da mesa (${Math.round((1 - c.p) * 100)}%)`, '−' + fmt(c.firm), 'sub'],
+    [`Sua parte (${Math.round(c.p * 100)}%)`, fmt(c.mine), 'tot'],
+    ['Taxa da rede ERC-20', '−' + fmt(c.fee), 'sub'],
+    ['USDT que chega na Coinbase', fmt(c.usdt), 'tot'],
+    [`Convertido a R$ ${c.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`, brl(c.brut), 'tot'],
+    [`Taxa na venda do USDT (${(c.sp * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.spc), 'sub'],
+    [`Imposto (${(c.tx * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.tax), 'sub'],
+    ['Líquido no seu bolso', brl(c.net), 'tot']
+  ].filter(r => !(r[2] === 'sub' && /−(\$|R\$ )0,00$/.test(r[1])));
+  $('#wSteps').innerHTML = rows.map(r => `<div class="${r[2]}"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`).join('');
+}
+function wInit() { const w = wcfg(); $('#wPct').value = w.pct; $('#wFee').value = w.fee; $('#wFx').value = w.fx; $('#wSpread').value = w.spread; $('#wTax').value = w.tax; }
+function rSaques() {
+  if (!$('#wGross').value) { const prof = trades.reduce((a, t) => a + net(t), 0); $('#wGross').value = prof > 50 ? prof.toFixed(2) : 100; }
+  if (!$('#wDate').value) $('#wDate').value = todayKey();
+  wShow();
+  const list = (cfg.saques || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const tU = list.reduce((s, x) => s + x.usdt, 0), tR = list.reduce((s, x) => s + x.net, 0), tG = list.reduce((s, x) => s + x.gross, 0);
+  $('#wKpis').innerHTML = kpiHTML([['Saques', String(list.length)], ['Total pedido', fmt(tG)], ['Seu líquido em USDT', fmt(tU), 'pos'], ['No bolso em R$', brl(tR), 'pos']]);
+  $('#wEmpty').hidden = list.length > 0;
+  $('#wTbl').hidden = !list.length;
+  $('#wTbl tbody').innerHTML = list.map(x => `<tr><td>${esc(dShort(x.date))} ${esc(x.date.slice(0, 4))}<br><small class="mute">${fmt(x.usdt)} USDT · dólar ${esc(x.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}</small></td><td class="n">${fmt(x.gross)}</td><td class="n pos">${brl(x.net)}</td><td class="n"><button type="button" class="danger" data-wdel="${esc(x.id)}" aria-label="Apagar saque" title="Apagar">✕</button></td></tr>`).join('');
+}
+let wst;
+function wPersist() {
+  cfg.wd = { pct: num($('#wPct').value), fee: num($('#wFee').value), fx: num($('#wFx').value), spread: num($('#wSpread').value), tax: num($('#wTax').value) };
+  clearTimeout(wst); wst = setTimeout(() => DB.saveSettings({ ...cfg }).catch(() => {}), 900);
+}
+['#wGross', '#wPct', '#wFee', '#wFx', '#wSpread', '#wTax'].forEach(s => $(s).addEventListener('input', () => { wShow(); if (s !== '#wGross') wPersist(); }));
+async function wRate(quiet) {
+  const info = $('#wRateInfo');
+  try {
+    info.textContent = 'Buscando cotação…';
+    const r = await fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL', { cache: 'no-store' }), d = await r.json(), q = d && d.USDBRL;
+    const v = q && parseFloat(q.bid); if (!v) throw 0;
+    $('#wFx').value = v.toFixed(4); wPersist(); wShow();
+    info.textContent = 'Dólar comercial agora: R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 4 }) + '. A Coinbase usa a cotação dela, perto disso.';
+  } catch (e) { info.textContent = quiet ? '' : 'Não consegui buscar a cotação. Digite o valor do dólar.'; }
+}
+$('#wRate').onclick = () => wRate(false);
+$('#wSave').onclick = async () => {
+  const c = wCalc(), date = $('#wDate').value;
+  if (!(c.g > 0) || !date) { toast('Informe o valor e a data do saque.'); return; }
+  const item = { id: Date.now().toString(36), date, gross: c.g, pct: c.p * 100, fee: c.fee, usdt: c.usdt, fx: c.fx, spread: c.sp * 100, tax: c.tx * 100, net: c.net };
+  cfg.saques = [...(cfg.saques || []), item];
+  try { await DB.saveSettings({ ...cfg }); render(); toast('Saque registrado.'); } catch (e) { cfg.saques = cfg.saques.filter(x => x !== item); toast('Não consegui salvar. Tente de novo.'); }
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-wdel]'); if (!b) return;
+  const id = b.dataset.wdel, old = cfg.saques || [];
+  cfg.saques = old.filter(x => x.id !== id);
+  try { await DB.saveSettings({ ...cfg }); render(); toast('Saque apagado.'); } catch (x) { cfg.saques = old; toast('Não consegui apagar.'); }
+});
+
 /* ── início ── */
 (async () => {
   const s = await DB.session().catch(() => null);
@@ -346,6 +417,6 @@ $('#file').onchange = async e => {
     const [st, tr] = await Promise.all([DB.loadSettings(), DB.loadTrades()]);
     if (st) cfg = { ...DEF, ...st }; trades = tr;
   } catch (e) { note('Não consegui carregar seus dados agora. Atualize a página para tentar de novo.'); }
-  route();
+  wInit(); route(); wRate(true);
 })();
 }
