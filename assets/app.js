@@ -3,372 +3,234 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt0 = n => (n < 0 ? '-' : '') + '$' + Math.abs(Math.round(n)).toLocaleString('pt-BR');
 const sfmt = n => (n > 0 ? '+' : '') + fmt(n);
-const num = v => { const n = parseFloat(String(v ?? '').replace(/[\s ]/g, '').replace(/,(?=\d+$)/, '.')); return isFinite(n) ? n : 0; };
+const brl = n => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const num = v => { const n = parseFloat(String(v ?? '').replace(/[\s ]/g, '').replace(/,(?=\d+$)/, '.')); return isFinite(n) ? n : 0; };
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '–';
 const TZ = 'America/Sao_Paulo', DAY = 86400000;
 const keyOf = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
-const hourOf = ms => +new Date(ms).toLocaleString('en-US', { timeZone: TZ, hour: '2-digit', hour12: false }) % 24;
-const timeOf = ms => new Date(ms).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+const today = () => keyOf(Date.now());
 const kDate = k => new Date(k + 'T12:00:00Z');
 const kAdd = (k, d) => new Date(kDate(k).getTime() + d * DAY).toISOString().slice(0, 10);
-const dow = k => kDate(k).getUTCDay();
-const monday = k => { const w = dow(k); return kAdd(k, w === 0 ? -6 : 1 - w); };
-const dShort = k => kDate(k).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+const days = (a, b) => Math.round((kDate(b) - kDate(a)) / DAY);
+const dShort = k => k ? kDate(k).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', timeZone: 'UTC' }) : '–';
+const dLong = k => k ? kDate(k).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–';
+const mName = m => cap(kDate(m + '-15').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit', timeZone: 'UTC' }).replace('.', ''));
+const mLong = m => cap(kDate(m + '-15').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-const STRATS = ['Reversão', 'Tendência', '3 movimentos', 'Teste', 'Outro'];
-const DEF = { start: 5000, targetPct: 6, dailyPct: 3, maxPct: 6, pv: 20, groupMin: 5, srvOff: 2, name: 'FundingPips 2 Step Pro · Fase 1' };
-let cfg = { ...DEF }, trades = [], view = 'painel', period = 'month', calView = 'month', cur = keyOf(Date.now()), editOp = null, q = '';
-const F = { strat: '', grade: '', dir: '', plan: '', sym: '' };
-
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const k$ = n => n >= 1000 ? '$' + (n / 1000).toLocaleString('pt-BR') + 'k' : '$' + n;
+const kpiHTML = items => items.map(([a, b, c, d]) => `<div class="kpi"><small>${esc(a)}</small><b class="${c || ''}">${esc(b)}</b>${d ? `<i>${esc(d)}</i>` : ''}</div>`).join('');
 const toast = t => { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3200); };
 const note = (t, ok) => { const n = $('#note'); n.textContent = t || ''; n.hidden = !t; n.className = 'note' + (ok ? ' ok' : ''); };
 
-/* ── operações (entradas próximas viram uma só) ── */
-const net = t => num(t.profit) + num(t.comm) + num(t.swap);
-const riskOf = t => num(t.sl) > 0 ? Math.abs(num(t.op) - num(t.sl)) * num(t.vol) * cfg.pv : 0;
-function ops() {
-  const s = [...trades].sort((a, b) => a.ot - b.ot), out = [];
-  for (const t of s) {
-    const g = out[out.length - 1];
-    if (g && g.sym === t.sym && g.type === t.type && t.ot - g.ot <= cfg.groupMin * 60000) g.ts.push(t);
-    else out.push({ sym: t.sym, type: t.type, ot: t.ot, ts: [t] });
-  }
-  return out.map(g => {
-    const ts = g.ts, vol = ts.reduce((a, t) => a + num(t.vol), 0), f = ts[0], ct = Math.max(...ts.map(t => num(t.ct)));
-    return {
-      id: ts.map(t => t.pos).join(','), ts, sym: g.sym, type: g.type, ot: g.ot, ct, vol,
-      op: ts.reduce((a, t) => a + num(t.op) * num(t.vol), 0) / (vol || 1), sl: num(f.sl), tp: num(f.tp), cp: num(ts[ts.length - 1].cp),
-      net: ts.reduce((a, t) => a + net(t), 0), risk: ts.reduce((a, t) => a + riskOf(t), 0),
-      strat: f.strat || '', grade: f.grade || '', candle: f.candle || '', plan: f.plan || '', notes: f.notes || '', key: keyOf(ct)
-    };
-  });
-}
-const pass = o => (!F.strat || (F.strat === '-' ? !o.strat : o.strat === F.strat)) && (!F.grade || (F.grade === '-' ? !o.grade : o.grade === F.grade)) && (!F.dir || o.type === F.dir) && (!F.plan || o.plan === F.plan) && (!F.sym || o.sym === F.sym);
-const stats = v => v.filter(o => o.strat !== 'Teste' || F.strat === 'Teste');
-function periodRange() {
-  const t = keyOf(Date.now());
-  if (period === 'month') return [t.slice(0, 8) + '01', t.slice(0, 8) + '31'];
-  if (period === '30') return [kAdd(t, -29), t];
-  if (period === '90') return [kAdd(t, -89), t];
-  return ['0000-00-00', '9999-99-99'];
-}
-const inRange = (o, [a, b]) => o.key >= a && o.key <= b;
+/* Modelos prontos: preços de tabela (dez/2026), sem cupom */
+const PRESETS = [
+  ['FundingPips', '2 Step Pro', 2, [[5000, 29], [10000, 55], [25000, 109], [50000, 219], [100000, 399], [200000, 798]]],
+  ['FundedNext', 'Stellar 2-Step', 2, [[6000, 59.99], [15000, 119.99], [25000, 199.99], [50000, 299.99], [100000, 549.99], [200000, 1099.99]]],
+  ['FundedNext', 'Stellar 1-Step', 1, [[6000, 65.99], [15000, 129.99], [25000, 219.99], [50000, 329.99], [100000, 569.99], [200000, 1099.99]]],
+  ['FundedNext', 'Stellar Lite', 2, [[5000, 32.99], [10000, 59.99], [25000, 139.99], [50000, 229.99], [100000, 399.99], [200000, 798.99]]]
+];
+const presetOptions = () => '<option value="">Escolher (opcional)…</option>' + PRESETS.map(([m, mo, f, sz], i) => sz.map(([z, p], j) => `<option value="${i}|${j}">${m} ${mo} · ${k$(z)} · ${fmt(p)}</option>`).join('')).join('');
 
-function summary(v) {
-  const w = v.filter(o => o.net > 0), l = v.filter(o => o.net < 0), tot = v.reduce((a, o) => a + o.net, 0);
-  const Rs = v.filter(o => o.risk > 0).map(o => o.net / o.risk);
-  const gw = w.reduce((a, o) => a + o.net, 0), gl = -l.reduce((a, o) => a + o.net, 0);
-  const days = {}; v.forEach(o => days[o.key] = (days[o.key] || 0) + o.net); const dv = Object.values(days);
-  let st = 0, mxL = 0, sw = 0, mxW = 0;
-  [...v].sort((a, b) => a.ot - b.ot).forEach(o => { st = o.net < 0 ? st + 1 : 0; mxL = Math.max(mxL, st); sw = o.net > 0 ? sw + 1 : 0; mxW = Math.max(mxW, sw); });
-  return { n: v.length, w: w.length, l: l.length, tot, wr: v.length ? w.length / v.length : null, avgR: Rs.length ? Rs.reduce((a, b) => a + b, 0) / Rs.length : null, totR: Rs.reduce((a, b) => a + b, 0),
-    pf: gl ? gw / gl : (gw ? Infinity : null), avgW: w.length ? gw / w.length : null, avgL: l.length ? -gl / l.length : null,
-    best: dv.length ? Math.max(...dv) : null, worst: dv.length ? Math.min(...dv) : null, days: dv.length, mxL, mxW };
-}
-const kpiHTML = items => items.map(([a, b, c, d]) => `<div class="kpi"><small>${a}</small><b class="${c || ''}">${esc(b)}</b>${d ? `<i>${esc(d)}</i>` : ''}</div>`).join('');
-const pct = x => x == null ? '–' : Math.round(x * 100) + '%';
-const rr = x => x == null ? '–' : x.toFixed(2) + 'R';
-const pfs = x => x == null ? '–' : x === Infinity ? '∞' : x.toFixed(2);
-const sgn = x => x == null ? '' : x >= 0 ? 'pos' : 'neg';
+/* ── estado ── */
+let cfg = {}, view = 'painel', accF = 'all', calM = today().slice(0, 7), calDay = today(), editId = null;
+const contas = () => cfg.contas || [], saques = () => cfg.saques || [], planos = () => cfg.planos || [];
+async function save(msg) { try { await DB.saveSettings({ ...cfg }); if (msg) toast(msg); return true; } catch (e) { toast('Não consegui salvar. Confira a internet e tente de novo.'); return false; } }
 
-/* ── gráficos ── */
-const charts = {};
-const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
-function drawEq(svg, v) {
-  const W = svg.clientWidth, H = svg.clientHeight; if (!W) return;
-  const s = [...v].sort((a, b) => a.ct - b.ct), pts = [0]; let b = 0; s.forEach(o => { b += o.net; pts.push(b); });
-  const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), p = 10, lw = 54;
-  const x = i => lw + (W - lw - p) * (pts.length > 1 ? i / (pts.length - 1) : 0), y = v => p + (H - p * 2) * (1 - (v - lo) / ((hi - lo) || 1));
-  const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
-  const col = b >= 0 ? css('--win') : css('--loss');
-  const ticks = [hi, (hi + lo) / 2, lo].map(t => `<text x="${lw - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="${css('--mute')}">${esc(sfmt(Math.round(t)).replace(',00', ''))}</text>`).join('');
-  svg.innerHTML = `<defs><linearGradient id="ge${svg.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".22"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`
-    + `<line x1="${lw}" x2="${W - p}" y1="${y(0)}" y2="${y(0)}" stroke="${css('--line')}"/>` + ticks
-    + `<path d="${line}L${x(pts.length - 1)},${y(0)}L${x(0)},${y(0)}Z" fill="url(#ge${svg.id})"/><path d="${line}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>`
-    + (s.length ? '' : `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="13" fill="${css('--mute')}">Sem operações no período</text>`);
-}
-function drawDays(svg, v) {
-  const W = svg.clientWidth, H = svg.clientHeight; if (!W) return;
-  const by = {}; v.forEach(o => by[o.key] = (by[o.key] || 0) + o.net);
-  const ks = Object.keys(by).sort(), vals = ks.map(k => by[k]), mx = Math.max(1, ...vals.map(Math.abs)), p = 10, lb = 20;
-  const mid = (H - lb) / 2, bw = Math.min(34, (W - p * 2) / Math.max(1, ks.length) * .7), step = (W - p * 2) / Math.max(1, ks.length);
-  svg.innerHTML = `<line x1="${p}" x2="${W - p}" y1="${mid}" y2="${mid}" stroke="${css('--line')}"/>` + ks.map((k, i) => {
-    const h = Math.abs(vals[i]) / mx * (mid - p), cx = p + step * (i + .5);
-    return `<rect x="${cx - bw / 2}" y="${vals[i] >= 0 ? mid - h : mid}" width="${bw}" height="${Math.max(1, h)}" rx="4" fill="${vals[i] >= 0 ? css('--win') : css('--loss')}"><title>${esc(dShort(k))}: ${esc(sfmt(vals[i]))}</title></rect>`
-      + (ks.length <= 16 ? `<text x="${cx}" y="${H - 4}" text-anchor="middle" font-size="11" fill="${css('--mute')}">${+k.slice(8)}</text>` : '');
-  }).join('') + (ks.length ? '' : `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="13" fill="${css('--mute')}">Sem operações no período</text>`);
-}
-const ro = new ResizeObserver(es => es.forEach(e => charts[e.target.id] && charts[e.target.id]()));
-['cEq', 'cDay'].forEach(id => ro.observe($('#' + id)));
-
-/* ── calendário ── */
-function calHTML(all, a, b, mode, small) {
-  const by = {}; all.forEach(o => { (by[o.key] = by[o.key] || { n: 0, v: 0 }); by[o.key].n++; by[o.key].v += o.net; });
-  const mx = Math.max(1, ...Object.values(by).map(x => Math.abs(x.v))), today = keyOf(Date.now());
-  const cell = (k, out) => { const x = by[k], n = +k.slice(8), cls = `day${out ? ' out' : ''}${k === today ? ' today' : ''}`;
-    if (!x) return `<button class="${cls}" data-k="${k}"><span class="n">${n}</span></button>`;
-    return `<button class="${cls} ${x.v >= 0 ? 'g' : 'r'}" style="--a:${Math.round(14 + Math.abs(x.v) / mx * 30)}%" data-k="${k}"><span class="n">${n}</span><span><span class="v ${x.v >= 0 ? 'pos' : 'neg'}">${esc(sfmt(x.v))}</span><br><span class="t">${x.n} ${x.n > 1 ? 'operações' : 'operação'}</span></span></button>`; };
-  let h = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'].map(d => `<div class="h">${d}</div>`).join('') + '<div class="h hw">Semana</div>';
-  let k = monday(a); const end = mode === 'week' ? a : b;
-  while (k <= end) {
-    let wv = 0, wn = 0;
-    for (let i = 0; i < 5; i++) { const dk = kAdd(k, i), out = mode === 'month' && dk.slice(0, 7) !== a.slice(0, 7); h += cell(dk, out); if (by[dk] && !out) { wv += by[dk].v; wn += by[dk].n; } }
-    h += `<div class="wk"><span class="n">Total</span><span><span class="v ${wv >= 0 ? 'pos' : 'neg'}">${wn ? esc(sfmt(wv)) : '–'}</span><br><span class="n">${wn} op.</span></span></div>`;
-    k = kAdd(k, 7);
-  }
-  return `<div class="cal${small ? ' small' : ''}">${h}</div>`;
-}
-function calRange() {
-  if (calView === 'day') return [cur, cur];
-  if (calView === 'week') { const m = monday(cur); return [m, kAdd(m, 6)]; }
-  const f = cur.slice(0, 8) + '01', d = kDate(f);
-  return [f, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)];
+/* ── regras de cada conta ── */
+const ST = { f1: 'Fase 1', f2: 'Fase 2', master: 'Financiada', repf1: 'Reprovada na fase 1', repf2: 'Reprovada na fase 2', perdida: 'Financiada perdida' };
+const fases = c => +c.fases === 1 ? 1 : 2;
+const isMaster = c => c.status === 'master' || c.status === 'perdida';
+const passed1 = c => fases(c) === 1 ? isMaster(c) : (!!c.f1 || ['f2', 'master', 'perdida', 'repf2'].includes(c.status));
+const passed2 = c => fases(c) === 2 && (!!c.f2 || isMaster(c));
+const ativa = c => ['f1', 'f2', 'master'].includes(c.status);
+const accName = c => `${c.mesa || 'Conta'} ${c.modelo || ''} ${c.tam ? k$(c.tam) : ''}`.replace(/\s+/g, ' ').trim();
+const accSaques = c => saques().filter(s => s.contaId === c.id);
+const fx = () => num((cfg.wd || {}).fx) || 5.4;
+function stageInfo(c) {
+  const t = today();
+  if (c.status === 'f1') return { label: 'Fase 1', since: c.compra, cls: '' };
+  if (c.status === 'f2') return { label: 'Fase 2', since: c.f1 || c.compra, cls: '' };
+  if (c.status === 'master') return { label: 'Financiada', since: c.mdate || c.f2 || c.f1, cls: 'pc' };
+  return { label: ST[c.status] || '–', since: c.fim, cls: 'pv', end: true, t };
 }
 
-/* ── listas ── */
-const opRow = o => { const R = o.risk ? o.net / o.risk : null;
-  return `<div class="op" data-id="${esc(o.id)}" tabindex="0"><span class="d">${esc(dShort(o.key))} · ${esc(timeOf(o.ot))}</span>
-  <span class="m"><span class="pill ${o.type === 'buy' ? 'pc' : 'pv'}">${o.type === 'buy' ? 'Compra' : 'Venda'}</span>${esc(o.strat || 'Sem estratégia')}${o.grade ? ' · ' + esc(o.grade) : ''}${o.ts.length > 1 ? `<span class="tag">${o.ts.length} entradas</span>` : ''}${o.plan === 'Não' ? '<span class="tag">fora do plano</span>' : ''}<br><span>${esc(o.sym)} · ${o.vol.toFixed(2)} lote · stop ${o.sl ? Math.abs(o.op - o.sl).toFixed(1) + ' pts' : '–'}</span></span>
-  <span class="r"><b class="${o.net >= 0 ? 'pos' : 'neg'}">${esc(sfmt(o.net))}</b><small>${R === null ? '' : R.toFixed(2) + 'R'}</small></span></div>`; };
-const emptyMsg = () => `<div class="empty">${trades.length ? 'Nenhuma operação com esses filtros neste período.' : 'Nenhuma operação ainda. Use o botão Importar com o arquivo do robô, o relatório do MT5 ou um backup.'}</div>`;
-function bars(el, rows) {
-  const mx = Math.max(1, ...rows.map(r => Math.abs(r[1])));
-  $(el).innerHTML = rows.map(([l, v, n]) => { const w = Math.abs(v) / mx * 50;
-    return `<div class="brow"><span>${esc(l)}</span><span class="tr"><span class="zero"></span><span class="fl" style="${v >= 0 ? `left:50%;width:${w}%;background:var(--win)` : `right:50%;width:${w}%;background:var(--loss)`}"></span></span><span class="${v >= 0 ? 'pos' : 'neg'}">${n ? esc(sfmt(v)) : '–'}</span></div>`; }).join('');
-}
-function groupTable(v, keyFn, label) {
-  const g = {}; v.forEach(o => { const k = keyFn(o); (g[k] = g[k] || []).push(o); });
-  const rows = Object.entries(g).map(([k, a]) => [k, summary(a)]).sort((x, y) => y[1].tot - x[1].tot);
-  if (!rows.length) return '<div class="empty">Sem dados no período.</div>';
-  return `<table><thead><tr><th>${label}</th><th class="n">Op.</th><th class="n">Acerto</th><th class="n">R médio</th><th class="n">Resultado</th></tr></thead><tbody>` +
-    rows.map(([k, s]) => `<tr style="cursor:default"><td>${esc(k)}</td><td class="n">${s.n}</td><td class="n">${pct(s.wr)}</td><td class="n ${sgn(s.avgR)}">${rr(s.avgR)}</td><td class="n ${sgn(s.tot)}"><b>${esc(sfmt(s.tot))}</b></td></tr>`).join('') + '</tbody></table>';
+/* ── métricas gerais ── */
+function metrics() {
+  const C = contas(), S = saques();
+  const gasto = C.reduce((a, c) => a + num(c.preco), 0), reemb = C.reduce((a, c) => a + num(c.reemb), 0);
+  const sacUsd = S.reduce((a, s) => a + num(s.usdt), 0), sacBrl = S.reduce((a, s) => a + num(s.net), 0), pedido = S.reduce((a, s) => a + num(s.gross), 0), imposto = S.reduce((a, s) => a + num(s.tax), 0);
+  const p1 = C.filter(passed1).length, d1 = C.filter(c => passed1(c) || c.status === 'repf1').length;
+  const two = C.filter(c => fases(c) === 2 && passed1(c));
+  const p2 = two.filter(passed2).length, d2 = two.filter(c => passed2(c) || c.status === 'repf2').length;
+  const masters = C.filter(isMaster), decided = C.filter(c => isMaster(c) || c.status === 'repf1' || c.status === 'repf2').length;
+  const comSaque = masters.filter(c => accSaques(c).length).length;
+  const perdidas = C.filter(c => c.status === 'perdida').length;
+  const tempos = masters.filter(c => c.compra && (c.mdate || c.f2 || c.f1)).map(c => days(c.compra, c.mdate || c.f2 || c.f1));
+  const lucro = sacUsd + reemb - gasto, lucroBrl = sacBrl + (reemb - gasto) * fx();
+  const t = today(), prox = planos().filter(p => p.data >= t), in30 = prox.filter(p => p.data <= kAdd(t, 30)).reduce((a, p) => a + num(p.preco), 0);
+  return { C, S, gasto, reemb, sacUsd, sacBrl, pedido, imposto, p1, d1, p2, d2, masters, decided, comSaque, perdidas, tempos, lucro, lucroBrl, prox, in30,
+    ativasF: C.filter(c => c.status === 'f1' || c.status === 'f2').length, ativasM: C.filter(c => c.status === 'master').length };
 }
 
 /* ── render ── */
-function fillSel(sel, first, items, val) {
-  const s = $(sel), h = `<option value="">${first}</option>` + items.map(i => Array.isArray(i) ? `<option value="${esc(i[0])}">${esc(i[1])}</option>` : `<option>${esc(i)}</option>`).join('');
-  if (s.dataset.h !== h) { s.innerHTML = h; s.dataset.h = h; } s.value = val;
-}
-const TITLES = { painel: 'Painel', calendario: 'Calendário', trades: 'Trades', relatorios: 'Relatórios', saques: 'Saques', ajustes: 'Ajustes' };
+const TITLES = { painel: 'Painel', contas: 'Contas', saques: 'Saques', planejamento: 'Planejamento', calendario: 'Calendário', ajustes: 'Ajustes' };
 function render() {
   $$('.view').forEach(s => s.hidden = s.id !== 'v-' + view);
-  $$('#tabs a, #bottom a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
+  $$('#tabs a,#bottom a').forEach(a => a.classList.toggle('on', a.dataset.v === view));
   $('#vtitle').textContent = TITLES[view];
-  $('#acct').textContent = cfg.name || '';
-  $('#period').hidden = view === 'calendario' || view === 'ajustes' || view === 'saques';
-  $('.filters').hidden = view === 'ajustes' || view === 'saques';
-  $$('#period button').forEach(b => b.classList.toggle('on', b.dataset.p === period));
-  fillSel('#fSym', 'Todos os ativos', [...new Set(trades.map(t => t.sym).filter(Boolean))].sort(), F.sym);
-  fillSel('#fStrat', 'Todas as estratégias', [...STRATS, ['-', 'Sem estratégia']], F.strat);
-  const all = ops(), fl = all.filter(pass), pr = periodRange(), pv = stats(fl.filter(o => inRange(o, pr)));
-  ({ painel: () => rPainel(all, fl, pv), calendario: () => rCal(fl), trades: () => rTrades(fl.filter(o => inRange(o, pr))), relatorios: () => rRep(pv), saques: rSaques, ajustes: rAjustes })[view]();
-}
-function rPainel(all, fl, pv) {
-  const bal = cfg.start + all.reduce((a, o) => a + o.net, 0), pnl = bal - cfg.start;
-  const tgt = cfg.start * (1 + cfg.targetPct / 100), flo = cfg.start * (1 - cfg.maxPct / 100), pos = x => Math.max(0, Math.min(100, (x - flo) / (tgt - flo) * 100));
-  $('#bal').textContent = fmt(bal); const c = $('#chg'); c.textContent = sfmt(pnl) + ' na fase'; c.className = pnl >= 0 ? 'pos' : 'neg';
-  $('#dot').style.left = pos(bal) + '%'; $('#start').style.left = pos(cfg.start) + '%'; $('#floor').textContent = fmt(flo); $('#target').textContent = fmt(tgt);
-  $('#room').textContent = 'folga de ' + fmt(Math.max(0, bal - flo)); $('#left').textContent = bal >= tgt ? 'meta batida' : 'faltam ' + fmt(tgt - bal);
-  const s = summary(pv);
-  $('#kpis').innerHTML = kpiHTML([['Resultado líquido', sfmt(s.tot), sgn(s.tot), s.days + (s.days === 1 ? ' dia operado' : ' dias operados')], ['Taxa de acerto', pct(s.wr), '', s.w + ' gains · ' + s.l + ' losses'],
-    ['Fator de lucro', pfs(s.pf)], ['R médio', rr(s.avgR), sgn(s.avgR), 'total ' + s.totR.toFixed(1) + 'R'], ['Gain médio', s.avgW == null ? '–' : sfmt(s.avgW), 'pos'], ['Loss médio', s.avgL == null ? '–' : sfmt(s.avgL), 'neg']]);
-  charts.cEq = () => drawEq($('#cEq'), pv); charts.cDay = () => drawDays($('#cDay'), pv); charts.cEq(); charts.cDay();
-  const t = keyOf(Date.now()), f = t.slice(0, 8) + '01';
-  $('#miniTitle').textContent = cap(kDate(f).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
-  $('#miniCal').innerHTML = calHTML(fl, f, t.slice(0, 8) + '31', 'month', true);
-  const r = [...pv].sort((a, b) => b.ot - a.ot).slice(0, 6);
-  $('#recent').innerHTML = r.length ? r.map(opRow).join('') : emptyMsg();
-}
-function rCal(fl) {
-  const [a, b] = calRange(), v = fl.filter(o => o.key >= a && o.key <= b), s = summary(stats(v));
-  const d = kDate(cur), T = calView === 'month' ? d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : calView === 'week' ? 'Semana de ' + dShort(a) : d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'short', timeZone: 'UTC' });
-  $('#calTitle').textContent = cap(T);
-  $$('#calViews button').forEach(x => x.classList.toggle('on', x.dataset.v === calView));
-  $('#calKpis').innerHTML = kpiHTML([['Resultado', sfmt(s.tot), sgn(s.tot)], ['Operações', s.n], ['Taxa de acerto', pct(s.wr)], ['R médio', rr(s.avgR), sgn(s.avgR)], ['Melhor dia', s.best == null ? '–' : sfmt(s.best), sgn(s.best)], ['Pior dia', s.worst == null ? '–' : sfmt(s.worst), sgn(s.worst)]]);
-  $('#cal').innerHTML = calView === 'day' ? `<div class="card"><b>Limite de perda diária:</b> ${fmt(cfg.start * cfg.dailyPct / 100)}</div>` : calHTML(fl, a, b, calView);
-  const r = [...v].sort((x, y) => y.ot - x.ot); $('#calList').innerHTML = r.length ? r.map(opRow).join('') : emptyMsg();
-}
-function rTrades(v) {
-  const qq = q.trim().toLowerCase();
-  const r = [...v].filter(o => !qq || [o.notes, o.sym, o.strat, o.grade, o.candle].join(' ').toLowerCase().includes(qq)).sort((a, b) => b.ot - a.ot);
-  $('#tbl tbody').innerHTML = r.map(o => { const R = o.risk ? o.net / o.risk : null;
-    return `<tr data-id="${esc(o.id)}"><td>${esc(o.key.slice(8)+'/'+o.key.slice(5,7))}</td><td class="hide-sm">${esc(timeOf(o.ot))}</td><td class="hide-sm">${esc(o.sym)}</td><td><span class="pill ${o.type === 'buy' ? 'pc' : 'pv'}">${o.type === 'buy' ? 'Compra' : 'Venda'}</span></td><td>${esc(o.strat || '–')}${o.ts.length > 1 ? `<span class="tag">${o.ts.length}×</span>` : ''}</td><td class="hide-sm">${esc(o.grade || '–')}</td><td class="n hide-sm">${o.vol.toFixed(2)}</td><td class="n hide-sm">${o.sl ? Math.abs(o.op - o.sl).toFixed(1) : '–'}</td><td class="n ${sgn(R)}">${R == null ? '–' : R.toFixed(2)}</td><td class="n ${o.net >= 0 ? 'pos' : 'neg'}"><b>${esc(sfmt(o.net))}</b></td></tr>`; }).join('');
-  $('#tblEmpty').innerHTML = r.length ? '' : emptyMsg();
-}
-function rRep(v) {
-  const s = summary(v), hold = v.length ? v.reduce((a, o) => a + (o.ct - o.ot), 0) / v.length / 60000 : null;
-  $('#repKpis').innerHTML = kpiHTML([['Resultado', sfmt(s.tot), sgn(s.tot)], ['Operações', s.n], ['Taxa de acerto', pct(s.wr)], ['Fator de lucro', pfs(s.pf)], ['Ganhos seguidos (máx.)', s.mxW], ['Perdas seguidas (máx.)', s.mxL, s.mxL >= 5 ? 'neg' : ''], ['Tempo médio na operação', hold == null ? '–' : hold >= 60 ? (hold / 60).toFixed(1) + ' h' : Math.round(hold) + ' min']]);
-  $('#byStrat').innerHTML = groupTable(v, o => o.strat || 'Sem estratégia', 'Estratégia');
-  $('#byGrade').innerHTML = groupTable(v, o => (o.grade ? 'Nota ' + o.grade : 'Sem nota') + (o.plan ? ' · plano: ' + o.plan : ''), 'Grupo');
-  bars('#byDow', ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'].map((d, i) => { const x = v.filter(o => dow(keyOf(o.ot)) === i + 1); return [d, x.reduce((a, o) => a + o.net, 0), x.length]; }));
-  const hs = [...new Set(v.map(o => hourOf(o.ot)))].sort((a, b) => a - b);
-  bars('#byHour', (hs.length ? hs : [11, 12, 13]).map(h => { const x = v.filter(o => hourOf(o.ot) === h); return [String(h).padStart(2, '0') + 'h', x.reduce((a, o) => a + o.net, 0), x.length]; }));
-  bars('#byDir', [['Compra', 'buy'], ['Venda', 'sell']].map(([l, t]) => { const x = v.filter(o => o.type === t); return [l, x.reduce((a, o) => a + o.net, 0), x.length]; }));
-}
-function rAjustes() {
-  $$('[data-k]').forEach(i => { if (document.activeElement !== i) i.value = cfg[i.dataset.k] ?? ''; });
-  $('#pwBox').hidden = $('#savePw').hidden = DB.demo();
+  const m = metrics();
+  $('#vsub').textContent = `${m.C.length} ${m.C.length === 1 ? 'conta comprada' : 'contas compradas'} · ${m.ativasF} em avaliação · ${m.ativasM} ${m.ativasM === 1 ? 'financiada ativa' : 'financiadas ativas'}`;
+  ({ painel: () => rPainel(m), contas: rContas, saques: rSaques, planejamento: rPlano, calendario: rCal, ajustes: () => {} })[view]();
 }
 
-/* ── edição ── */
-const dlg = $('#dlg');
-function openOp(id) {
-  const o = ops().find(x => x.id === id); if (!o) return; editOp = o;
-  $('#manual').hidden = true; $('#dDel').hidden = false; $('#dDel').textContent = 'Excluir';
-  $('#dTitle').textContent = (o.type === 'buy' ? 'Compra' : 'Venda') + ' · ' + o.sym;
-  $('#dSub').textContent = cap(kDate(o.key).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', timeZone: 'UTC' })) + ' · ' + timeOf(o.ot) + ' às ' + timeOf(o.ct) + (o.ts.length > 1 ? ' · ' + o.ts.length + ' entradas' : '');
-  const f = [['Entrada' + (o.ts.length > 1 ? ' média' : ''), o.op.toFixed(2)], ['Stop', o.sl ? o.sl.toFixed(2) : '–'], ['Alvo', o.tp ? o.tp.toFixed(2) : '–'], ['Saída', o.cp.toFixed(2)], ['Lote', o.vol.toFixed(2)], ['Risco', o.risk ? fmt(o.risk) : '–'], ['Resultado', sfmt(o.net)], ['R', o.risk ? (o.net / o.risk).toFixed(2) + 'R' : '–'], ['Stop em pontos', o.sl ? Math.abs(o.op - o.sl).toFixed(1) : '–']];
-  $('#dFacts').hidden = false; $('#dFacts').innerHTML = f.map(([a, b]) => `<div><small>${a}</small><b>${esc(b)}</b></div>`).join('');
-  fillAnn(o); dlg.showModal();
+function rPainel(m) {
+  $('#hNet').textContent = sfmt(m.lucro); $('#hNet').className = m.lucro >= 0 ? 'pos' : 'neg';
+  $('#hNetBrl').textContent = `${m.lucroBrl >= 0 ? '+' : ''}${brl(m.lucroBrl)} no bolso, já com taxas e imposto`;
+  $('#hSub').textContent = `Recebeu ${fmt(m.sacUsd)} em saques${m.reemb ? ' e ' + fmt(m.reemb) + ' de reembolsos' : ''} e gastou ${fmt(m.gasto)} em contas. ${m.gasto ? 'Retorno de ' + Math.round(m.lucro / m.gasto * 100) + '% sobre o gasto.' : ''}`;
+  const steps = [['Compradas', m.C.length], ['Passaram a fase 1', m.p1], ['Financiadas', m.masters.length], ['Com saque', m.comSaque]];
+  const mx = Math.max(1, m.C.length);
+  $('#funnel').innerHTML = steps.map(([a, b]) => `<div class="frow"><span>${a}</span><div class="ftr"><i style="width:${b / mx * 100}%"></i></div><b>${b}</b></div>`).join('');
+  const med = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null, tm = med(m.tempos);
+  $('#kpis').innerHTML = kpiHTML([
+    ['Aprovação na fase 1', pct(m.p1, m.d1), '', `${m.p1} de ${m.d1} ${m.d1 === 1 ? 'concluída' : 'concluídas'}`],
+    ['Aprovação na fase 2', pct(m.p2, m.d2), '', `${m.p2} de ${m.d2} ${m.d2 === 1 ? 'concluída' : 'concluídas'}`],
+    ['Viraram financiadas', pct(m.masters.length, m.decided), '', `${m.masters.length} de ${m.decided} testes encerrados`],
+    ['Saque por aprovação', pct(m.comSaque, m.masters.length), '', `${m.comSaque} de ${m.masters.length} financiadas já sacaram`],
+    ['Total sacado', fmt(m.sacUsd), 'pos', `${m.S.length} ${m.S.length === 1 ? 'saque' : 'saques'} · ${brl(m.sacBrl)}`],
+    ['Saque médio', m.S.length ? fmt(m.sacUsd / m.S.length) : '–', '', 'por saque recebido'],
+    ['Gasto com contas', fmt(m.gasto), 'neg', `${m.C.length} ${m.C.length === 1 ? 'compra' : 'compras'}`],
+    ['Custo por financiada', m.masters.length ? fmt(m.gasto / m.masters.length) : '–', '', 'gasto ÷ contas financiadas'],
+    ['Tempo até financiar', tm == null ? '–' : tm + ' dias', '', 'da compra até a conta Master'],
+    ['Financiadas perdidas', String(m.perdidas), m.perdidas ? 'neg' : '', `de ${m.masters.length} financiadas`],
+    ['Imposto pago/estimado', brl(m.imposto), '', 'carnê-leão dos saques'],
+    ['Compras nos próximos 30 dias', fmt(m.in30), '', `${m.prox.length} ${m.prox.length === 1 ? 'compra planejada' : 'compras planejadas'} no total`]
+  ]);
+  const open = m.C.filter(ativa).sort((a, b) => ({ master: 0, f2: 1, f1: 2 }[a.status] - { master: 0, f2: 1, f1: 2 }[b.status]));
+  $('#accCards').innerHTML = open.length ? open.map(cardHTML).join('') : '<p class="empty">Nenhuma conta ativa. Cadastre uma em <b>+ Nova conta</b>.</p>';
+  drawMonths(m);
+  const nx = m.prox.slice().sort((a, b) => a.data.localeCompare(b.data)).slice(0, 6);
+  $('#nextBuys').innerHTML = nx.length ? nx.map(p => `<div class="op" data-plan="${esc(p.id)}"><span class="d">${esc(dShort(p.data))}</span><span class="m">${esc(p.mesa)} ${esc(p.modelo)} <span>${p.tam ? k$(p.tam) : ''}</span></span><span class="r"><b class="neg">−${fmt(num(p.preco))}</b><small>em ${days(today(), p.data)} dias</small></span></div>`).join('') + `<p class="help" style="margin-top:10px">Nos próximos 30 dias: <b>${fmt(m.in30)}</b> (${brl(m.in30 * fx())}).</p>` : '<p class="empty">Nenhuma compra planejada.</p>';
 }
-function fillAnn(o) {
-  $('#eStrat').innerHTML = '<option value="">Sem estratégia</option>' + STRATS.map(s => `<option>${s}</option>`).join('');
-  $('#eStrat').value = o.strat; $('#eGrade').value = o.grade; $('#eCandle').value = o.candle; $('#ePlan').value = o.plan; $('#eNotes').value = o.notes;
+
+function cardHTML(c) {
+  const f = fases(c), st = stageInfo(c), sq = accSaques(c), tot = sq.reduce((a, s) => a + num(s.usdt), 0);
+  const labels = f === 2 ? ['Compra', 'Fase 1', 'Fase 2', 'Financiada', 'Saques'] : ['Compra', 'Fase 1', 'Financiada', 'Saques'];
+  const idx = c.status === 'f1' ? 1 : c.status === 'f2' ? 2 : c.status === 'master' ? (sq.length ? f + 2 : f + 1) : 0;
+  const dates = f === 2 ? [c.compra, c.f1, c.f2 || c.mdate, c.mdate, sq.length ? sq[sq.length - 1].date : ''] : [c.compra, c.mdate || c.f1, c.mdate, sq.length ? sq[sq.length - 1].date : ''];
+  const lastS = sq.slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+  const res = tot + num(c.reemb) - num(c.preco);
+  const next = c.status === 'master' ? (lastS ? `Último saque em ${dShort(lastS.date)} · próximo ciclo a partir de ${dShort(kAdd(lastS.date, 7))}` : `Primeiro saque liberado 7 dias depois do 1º trade na Master.`) : c.status === 'f2' ? 'Bater a meta da fase 2 para virar financiada.' : 'Bater a meta da fase 1.';
+  return `<article class="acc" data-acc="${esc(c.id)}" tabindex="0">
+    <div class="acc-h"><div><b>${esc(accName(c))}</b><div class="mute" style="font-size:13px">${c.nm || c.n2 || c.n1 ? '#' + esc(c.nm || c.n2 || c.n1) + ' · ' : ''}comprada em ${esc(dShort(c.compra))} por ${fmt(num(c.preco))}</div></div><span class="pill ${st.cls}">${esc(st.label)}</span></div>
+    <ol class="track2">${labels.map((l, i) => `<li class="${i < idx ? 'done' : i === idx ? 'now' : ''}"><span></span><b>${l}</b><small>${i < idx && dates[i] ? esc(dShort(dates[i])) : i === idx && st.since ? 'há ' + days(st.since, today()) + ' dias' : ''}</small></li>`).join('')}</ol>
+    <div class="acc-f"><span>${esc(next)}</span><span class="r"><small>saques ${fmt(tot)}</small><b class="${res >= 0 ? 'pos' : 'neg'}">${sfmt(res)}</b></span></div>
+  </article>`;
 }
-$('#add').onclick = () => {
-  editOp = null; $('#manual').hidden = false; $('#dFacts').hidden = true; $('#dDel').hidden = true;
-  $('#dTitle').textContent = 'Adicionar trade'; $('#dSub').textContent = 'Para operações que não vieram do MT5.';
-  $('#mDate').value = keyOf(Date.now()); ['mOp', 'mSl', 'mCp', 'mPnl'].forEach(i => $('#' + i).value = '');
-  fillAnn({ strat: '', grade: '', candle: '', plan: '', notes: '' }); dlg.showModal();
+
+function rContas() {
+  $$('#accFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === accF));
+  const L = contas().filter(c => accF === 'all' || (accF === 'ativas' && (c.status === 'f1' || c.status === 'f2')) || (accF === 'master' && c.status === 'master') || (accF === 'fim' && !ativa(c))).sort((a, b) => (b.compra || '').localeCompare(a.compra || ''));
+  $('#accEmpty').hidden = L.length > 0; $('#accTbl').hidden = !L.length;
+  $('#accTbl tbody').innerHTML = L.map(c => { const st = stageInfo(c), tot = accSaques(c).reduce((a, s) => a + num(s.usdt), 0), res = tot + num(c.reemb) - num(c.preco);
+    return `<tr data-acc="${esc(c.id)}"><td><b>${esc(accName(c))}</b><br><small class="mute">${c.nm || c.n2 || c.n1 ? '#' + esc(c.nm || c.n2 || c.n1) : 'sem número'}</small></td><td><span class="pill ${st.cls}">${esc(st.label)}</span><br><small class="mute">${st.since ? (st.end ? 'em ' : 'desde ') + esc(dShort(st.since)) : ''}</small></td><td class="n">${fmt(num(c.preco))}</td><td class="hide-sm">${esc(dLong(c.compra))}</td><td class="n">${fmt(tot)}<br><small class="mute">${accSaques(c).length} ${accSaques(c).length === 1 ? 'saque' : 'saques'}</small></td><td class="n ${res >= 0 ? 'pos' : 'neg'}">${sfmt(res)}</td></tr>`; }).join('');
+}
+
+/* ── gráfico mensal ── */
+function drawMonths(m) {
+  const svg = $('#cMonth'), W = svg.clientWidth || 500, H = svg.clientHeight || 230;
+  const t = today().slice(0, 7), ev = [...m.C.map(c => c.compra), ...m.S.map(s => s.date), ...planos().map(p => p.data)].filter(Boolean).map(k => k.slice(0, 7));
+  let first = ev.length ? ev.reduce((a, b) => a < b ? a : b) : t, last = ev.length ? ev.reduce((a, b) => a > b ? a : b) : t;
+  if (last < t) last = t;
+  const months = []; for (let k = first; k <= last && months.length < 24; k = kAdd(k + '-28', 5).slice(0, 7)) months.push(k);
+  const rows = months.map(k => ({ k, g: m.C.filter(c => (c.compra || '').startsWith(k)).reduce((a, c) => a + num(c.preco) - num(c.reemb), 0), s: m.S.filter(s => s.date.startsWith(k)).reduce((a, s) => a + num(s.usdt), 0), p: planos().filter(p => p.data.startsWith(k) && p.data >= today()).reduce((a, p) => a + num(p.preco), 0) }));
+  let cum = 0; rows.forEach(r => { cum += r.s - r.g; r.c = cum; });
+  const vals = rows.flatMap(r => [r.s, -(r.g + r.p), r.c]), mx = Math.max(10, ...vals), mn = Math.min(-10, ...vals);
+  const pl = 52, pr = 8, pt = 8, pb = 24, bw = (W - pl - pr) / rows.length, y = v => pt + (mx - v) / (mx - mn) * (H - pt - pb);
+  const st = (() => { const r = (mx - mn) / 4, e = 10 ** Math.floor(Math.log10(r)), f = r / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e; })();
+  let s = ''; for (let v = Math.ceil(mn / st) * st; v <= mx; v += st) s += `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">${fmt0(v)}</text>`;
+  const w = Math.min(26, bw * .32);
+  rows.forEach((r, i) => { const x = pl + i * bw + bw / 2;
+    if (r.s) s += `<rect x="${x - w - 1}" y="${y(r.s)}" width="${w}" height="${y(0) - y(r.s)}" rx="3" fill="var(--win)"/>`;
+    if (r.g) s += `<rect x="${x + 1}" y="${y(0)}" width="${w}" height="${y(-r.g) - y(0)}" rx="3" fill="var(--loss)"/>`;
+    if (r.p) s += `<rect x="${x + 1}" y="${y(-r.g)}" width="${w}" height="${y(-r.g - r.p) - y(-r.g)}" rx="3" fill="var(--loss)" opacity=".35"/>`;
+    if (rows.length <= 12 || i % 2 === 0) s += `<text x="${x}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mute)">${esc(mName(r.k))}</text>`; });
+  s += `<polyline fill="none" stroke="var(--acc)" stroke-width="2.5" points="${rows.map((r, i) => `${pl + i * bw + bw / 2},${y(r.c)}`).join(' ')}"/>` + rows.map((r, i) => `<circle cx="${pl + i * bw + bw / 2}" cy="${y(r.c)}" r="3.5" fill="var(--acc)"/>`).join('');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = s;
+}
+const monthRO = new ResizeObserver(() => { if (view === 'painel') drawMonths(metrics()); }); monthRO.observe($('#cMonth'));
+
+/* ── conta: criar e editar ── */
+const A = ['mesa', 'modelo', 'fases', 'tam', 'preco', 'compra', 'status', 'n1', 'f1', 'n2', 'f2', 'nm', 'mdate', 'fim', 'reemb', 'notas'];
+const AID = { mesa: 'aMesa', modelo: 'aModelo', fases: 'aFases', tam: 'aTam', preco: 'aPreco', compra: 'aCompra', status: 'aStatus', n1: 'aN1', f1: 'aF1', n2: 'aN2', f2: 'aF2', nm: 'aNM', mdate: 'aMD', fim: 'aFim', reemb: 'aReemb', notas: 'aNotas' };
+function syncFases() { const two = $('#aFases').value === '2'; $$('.f2only').forEach(e => e.hidden = !two); $('#aStatus option[value=f2]').hidden = !two; $('#aStatus option[value=repf2]').hidden = !two; }
+function openAcc(id, pre) {
+  editId = id; const c = id ? contas().find(x => x.id === id) : { fases: 2, status: 'f1', compra: today(), ...(pre || {}) };
+  $('#aPreset').innerHTML = presetOptions();
+  A.forEach(k => $('#' + AID[k]).value = c[k] ?? '');
+  $('#dTitle').textContent = id ? accName(c) : 'Nova conta';
+  const sq = id ? accSaques(c) : [];
+  $('#dSub').textContent = id ? `Comprada em ${dLong(c.compra)} · ${ST[c.status]}` : 'Cadastre a compra; atualize a situação quando passar de fase.';
+  $('#dFacts').hidden = !id;
+  if (id) { const tot = sq.reduce((a, s) => a + num(s.usdt), 0); $('#dFacts').innerHTML = `<div><small>Pago</small><b>${fmt(num(c.preco))}</b></div><div><small>Saques</small><b>${fmt(tot)} (${sq.length})</b></div><div><small>Resultado</small><b class="${tot + num(c.reemb) - num(c.preco) >= 0 ? 'pos' : 'neg'}">${sfmt(tot + num(c.reemb) - num(c.preco))}</b></div>`; }
+  $('#dDel').hidden = !id; syncFases(); $('#dlg').showModal();
+}
+$('#aPreset').onchange = e => { const v = e.target.value; if (!v) return; const [i, j] = v.split('|').map(Number), [m, mo, f, sz] = PRESETS[i]; $('#aMesa').value = m; $('#aModelo').value = mo; $('#aFases').value = f; $('#aTam').value = sz[j][0]; if (!editId || !num($('#aPreco').value)) $('#aPreco').value = sz[j][1]; syncFases(); };
+$('#aFases').onchange = syncFases;
+$('#aStatus').onchange = () => { const s = $('#aStatus').value, t = today();
+  if (s === 'f2' && !$('#aF1').value) $('#aF1').value = t;
+  if (s === 'master') { if ($('#aFases').value === '2' && !$('#aF2').value) $('#aF2').value = t; if ($('#aFases').value === '1' && !$('#aF1').value) $('#aF1').value = t; if (!$('#aMD').value) $('#aMD').value = t; }
+  if (['repf1', 'repf2', 'perdida'].includes(s) && !$('#aFim').value) $('#aFim').value = t; };
+$('#dClose').onclick = () => $('#dlg').close();
+$('#dform').onsubmit = async e => {
+  e.preventDefault();
+  const o = {}; A.forEach(k => o[k] = $('#' + AID[k]).value.trim());
+  ['tam', 'preco', 'reemb', 'fases'].forEach(k => o[k] = num(o[k]));
+  if (!o.mesa) { toast('Informe a mesa.'); return; }
+  const old = cfg.contas || [];
+  cfg.contas = editId ? old.map(c => c.id === editId ? { ...c, ...o } : c) : [...old, { id: uid(), ...o }];
+  if (await save(editId ? 'Conta atualizada.' : 'Conta cadastrada.')) { $('#dlg').close(); render(); } else cfg.contas = old;
 };
-$('#dClose').onclick = () => dlg.close();
 $('#dDel').onclick = async () => {
-  const b = $('#dDel'); if (b.textContent !== 'Confirmar exclusão') { b.textContent = 'Confirmar exclusão'; return; }
-  try { await DB.deleteTrades(editOp.ts.map(t => String(t.pos))); trades = trades.filter(t => !editOp.ts.includes(t)); dlg.close(); render(); toast('Operação excluída.'); }
-  catch (e) { toast('Não consegui excluir. Tente de novo.'); }
+  const c = contas().find(x => x.id === editId); if (!c) return;
+  const n = accSaques(c).length;
+  if (!window.confirm || !confirm(`Excluir ${accName(c)}?${n ? ` Os ${n} saques dela continuam registrados, sem conta.` : ''}`)) return;
+  const old = cfg.contas; cfg.contas = old.filter(x => x.id !== editId);
+  if (await save('Conta excluída.')) { $('#dlg').close(); render(); } else cfg.contas = old;
 };
-$('#dform').addEventListener('submit', async e => {
-  e.preventDefault(); const b = $('#dSave'); b.disabled = true;
-  const ann = { strat: $('#eStrat').value, grade: $('#eGrade').value, candle: $('#eCandle').value, plan: $('#ePlan').value, notes: $('#eNotes').value.slice(0, 4000) };
-  try {
-    let list;
-    if (editOp) list = editOp.ts.map(t => ({ ...t, ...ann }));
-    else {
-      const [hh, mm] = ($('#mTime').value || '12:00').split(':').map(Number), d = $('#mDate').value;
-      const ot = Date.parse(`${d}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00-03:00`);
-      if (!d || !isFinite(ot)) throw new Error('data');
-      list = [{ pos: 'm' + Date.now(), sym: $('#mSym').value.trim() || 'NDX100', type: $('#mDir').value, vol: num($('#mVol').value) || 0.01, ot, ct: ot + 60000,
-        op: num($('#mOp').value), sl: num($('#mSl').value), tp: 0, cp: num($('#mCp').value), profit: num($('#mPnl').value), comm: 0, swap: 0, src: 'manual', ...ann }];
-    }
-    await DB.upsertTrades(list);
-    for (const t of list) { const i = trades.findIndex(x => String(x.pos) === String(t.pos)); i < 0 ? trades.push(t) : trades[i] = t; }
-    dlg.close(); render(); toast('Salvo.');
-  } catch (x) { toast(x.message === 'data' ? 'Informe a data.' : 'Não consegui salvar. Confira a conexão e tente de novo.'); }
-  b.disabled = false;
-});
-document.addEventListener('click', e => { const r = e.target.closest('.op,[data-id]'); if (r && r.dataset.id && !e.target.closest('dialog')) openOp(r.dataset.id); });
-document.addEventListener('keydown', e => { const r = e.target.closest && e.target.closest('.op'); if (r && e.key === 'Enter') openOp(r.dataset.id); });
-document.addEventListener('click', e => { const d = e.target.closest('.day'); if (d) { cur = d.dataset.k; calView = 'day'; location.hash = 'calendario'; render(); } });
-
-/* ── navegação e filtros ── */
-function route() { const h = location.hash.slice(1); view = TITLES[h] ? h : 'painel'; render(); window.scrollTo(0, 0); }
-window.addEventListener('hashchange', route);
-$$('#period button').forEach(b => b.onclick = () => { period = b.dataset.p; render(); });
-$$('#calViews button').forEach(b => b.onclick = () => { calView = b.dataset.v; render(); });
-$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1); $('#today').onclick = () => { cur = keyOf(Date.now()); render(); };
-function step(s) {
-  if (calView === 'day') { cur = kAdd(cur, s); while (dow(cur) === 0 || dow(cur) === 6) cur = kAdd(cur, s); }
-  else if (calView === 'week') cur = kAdd(cur, 7 * s);
-  else { const d = kDate(cur); cur = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + s, 1, 12)).toISOString().slice(0, 10); }
-  render();
-}
-[['#fStrat', 'strat'], ['#fGrade', 'grade'], ['#fDir', 'dir'], ['#fPlan', 'plan'], ['#fSym', 'sym']].forEach(([s, k]) => $(s).onchange = e => { F[k] = e.target.value; render(); });
-$('#q').addEventListener('input', e => { q = e.target.value; render(); });
-
-/* ── ajustes ── */
-let st;
-$$('[data-k]').forEach(i => i.addEventListener('input', () => {
-  const k = i.dataset.k; cfg[k] = k === 'name' ? i.value : num(i.value);
-  clearTimeout(st); st = setTimeout(() => DB.saveSettings({ ...cfg }).then(() => toast('Ajustes salvos.')).catch(() => toast('Não consegui salvar os ajustes.')), 800);
-}));
-$('#logout').onclick = async () => { await DB.signOut(); location.replace('index.html'); };
-$('#savePw').onclick = async () => {
-  const p = $('#newPw').value; if (p.length < 8) { toast('Use pelo menos 8 caracteres.'); return; }
-  try { await DB.setPassword(p); $('#newPw').value = ''; toast('Senha trocada.'); } catch (e) { toast('Não consegui trocar a senha.'); }
-};
-$('#export').onclick = () => {
-  const blob = new Blob([JSON.stringify({ app: 'diario-de-trades', exported: new Date().toISOString(), settings: cfg, trades }, null, 1)], { type: 'application/json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'diario-trades-' + keyOf(Date.now()) + '.json'; document.body.appendChild(a); a.click(); a.remove();
-};
-
-/* ── importação ── */
-const utc = s => { const m = String(s).trim().match(/(\d{4})[.\-/](\d{2})[.\-/](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : NaN; };
-function parseCSV(txt) {
-  const L = txt.split(/\r?\n/).filter(x => x.trim()); if (!L.length) return [];
-  const h = L[0].split(';').map(x => x.trim().toLowerCase()), ix = n => h.indexOf(n); if (ix('position') < 0) return [];
-  return L.slice(1).map(l => { const c = l.split(';'), g = n => c[ix(n)];
-    return { pos: String(g('position')).trim(), sym: String(g('symbol') || '').trim(), type: String(g('type') || '').trim().toLowerCase(), vol: num(g('volume')), ot: utc(g('open_time_utc')), op: num(g('open_price')), sl: num(g('sl')), tp: num(g('tp')), ct: utc(g('close_time_utc')), cp: num(g('close_price')), profit: num(g('profit')), comm: num(g('commission')), swap: num(g('swap')), src: 'robô' };
-  }).filter(t => t.pos && isFinite(t.ot) && isFinite(t.ct));
-}
-function parseReport(txt) {
-  const doc = new DOMParser().parseFromString(txt, 'text/html'), off = cfg.srvOff * 3600000, out = [];
-  for (const tr of doc.querySelectorAll('tr')) {
-    const c = [...tr.cells].map(td => td.textContent.trim());
-    if (c.length >= 13 && /^(buy|sell)$/i.test(c[3]) && /^\d{4}\.\d{2}\.\d{2}/.test(c[0]) && /^\d{4}\.\d{2}\.\d{2}/.test(c[8]))
-      out.push({ pos: c[1], sym: c[2], type: c[3].toLowerCase(), vol: num(c[4]), ot: utc(c[0]) - off, op: num(c[5]), sl: num(c[6]), tp: num(c[7]), ct: utc(c[8]) - off, cp: num(c[9]), comm: num(c[10]), swap: num(c[11]), profit: num(c[12]), src: 'relatório' });
-  }
-  return out;
-}
-function parseJSON(txt) { const d = JSON.parse(txt), arr = Array.isArray(d) ? d : d.trades || []; if (d.settings && typeof d.settings === 'object') parseJSON.settings = d.settings; return arr.filter(t => t && t.pos != null); }
-$('#file').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
-    const buf = new Uint8Array(await f.arrayBuffer());
-    const enc = buf[0] === 0xFF && buf[1] === 0xFE ? 'utf-16le' : buf[0] === 0xFE && buf[1] === 0xFF ? 'utf-16be' : 'utf-8';
-    const txt = new TextDecoder(enc).decode(buf).replace(/^﻿/, '');
-    parseJSON.settings = null;
-    const rows = /^\s*[[{]/.test(txt) ? parseJSON(txt) : /<t[rd][\s>]/i.test(txt) ? parseReport(txt) : parseCSV(txt);
-    if (!rows.length) { toast('Não encontrei operações nesse arquivo.'); return; }
-    const keep = ['strat', 'grade', 'candle', 'plan', 'notes'], merged = [];
-    let n = 0, u = 0;
-    for (const r of rows) {
-      const old = trades.find(t => String(t.pos) === String(r.pos)), base = { strat: '', grade: '', candle: '', plan: '', notes: '' };
-      if (old) keep.forEach(k => { if (old[k] && !r[k]) r[k] = old[k]; });
-      const t = { ...base, ...(old || {}), ...r };
-      if (old && JSON.stringify(old) === JSON.stringify(t)) continue;
-      merged.push(t); old ? u++ : n++;
-    }
-    note('Importando…', true);
-    if (merged.length) await DB.upsertTrades(merged);
-    if (parseJSON.settings) { cfg = { ...DEF, ...parseJSON.settings }; await DB.saveSettings(cfg); }
-    trades = await DB.loadTrades(); note('');
-    render(); toast(`Pronto: ${n} novas e ${u} atualizadas.`);
-  } catch (x) { note(''); toast('Não consegui importar esse arquivo.'); }
-};
-
+$('#newAcc').onclick = () => openAcc(null);
+document.addEventListener('click', e => { const a = e.target.closest('[data-acc]'); if (a) openAcc(a.dataset.acc); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter') { const a = e.target.closest && e.target.closest('[data-acc]'); if (a) openAcc(a.dataset.acc); } });
+$('#accFilter').onclick = e => { const b = e.target.closest('button'); if (b) { accF = b.dataset.f; rContas(); } };
 
 /* ── saques ── */
-const brl = n => (n < 0 ? '-' : '') + 'R$ ' + Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const WD = { pct: 80, fee: 3, fx: 5.4, spread: 0.6, taxMode: 'auto' };
 const wcfg = () => { const w = { ...WD, ...(cfg.wd || {}) }; if (w.spread === 1.5) w.spread = 0.6; if (!w.taxMode) w.taxMode = 'auto'; return w; };
-/* IRPF mensal 2026 (Lei 15.270/2025): tabela progressiva + redutor até R$ 7.350 */
+/* IRPF mensal 2026 (Lei 15.270/2025): desconto simplificado, tabela progressiva e redutor até R$ 7.350 */
 function irMes(b) {
   if (b <= 0) return 0;
-  const r = b; b = Math.max(0, b - 607.20); /* desconto simplificado mensal */
+  const r = b; b = Math.max(0, b - 607.20);
   const t = b <= 2428.80 ? 0 : b <= 2826.65 ? b * .075 - 182.16 : b <= 3751.05 ? b * .15 - 394.16 : b <= 4664.68 ? b * .225 - 675.49 : b * .275 - 908.73;
   const red = r <= 5000 ? 312.89 : r <= 7350 ? 978.62 - .133145 * r : 0;
   return Math.max(0, t - Math.max(0, red));
 }
-const todayKey = () => keyOf(Date.now());
 function wCalc() {
-  const g = num($('#wGross').value), p = num($('#wPct').value) / 100, fee = num($('#wFee').value), fx = num($('#wFx').value), sp = num($('#wSpread').value) / 100, auto = $('#wTaxMode').value === 'auto';
-  const firm = g * (1 - p), mine = g * p, usdt = Math.max(0, mine - fee), brut = usdt * fx, spc = brut * sp, afterSp = brut - spc;
-  const mes = ($('#wDate').value || todayKey()).slice(0, 7), prev = (cfg.saques || []).filter(x => x.date.slice(0, 7) === mes).reduce((s, x) => s + (x.base || 0), 0), base = mine * fx;
+  const g = num($('#wGross').value), p = num($('#wPct').value) / 100, fee = num($('#wFee').value), fxv = num($('#wFx').value), sp = num($('#wSpread').value) / 100, auto = $('#wTaxMode').value === 'auto';
+  const firm = g * (1 - p), mine = g * p, usdt = Math.max(0, mine - fee), brut = usdt * fxv, spc = brut * sp, afterSp = brut - spc;
+  const mes = ($('#wDate').value || today()).slice(0, 7), prev = saques().filter(x => x.date.slice(0, 7) === mes).reduce((s, x) => s + (x.base || 0), 0), base = mine * fxv;
   const tax = auto ? irMes(prev + base) - irMes(prev) : 0, net = afterSp - tax;
-  return { g, p, fee, fx, sp, firm, mine, usdt, brut, spc, tax, net, base, prev, auto, mes };
+  return { g, p, fee, fx: fxv, sp, firm, mine, usdt, brut, spc, tax, net, base, prev, auto };
 }
 function wShow() {
   const c = wCalc();
   $('#wNet').textContent = brl(c.net);
-  $('#wNetUsd').textContent = c.g > 0 ? `${fmt(c.usdt)} em USDT · você fica com ${Math.round(c.g ? c.net / (c.g * c.fx || 1) * 100 : 0)}% do valor pedido` : '';
+  $('#wNetUsd').textContent = c.g > 0 ? `${fmt(c.usdt)} em USDT · você fica com ${Math.round(c.net / (c.g * c.fx || 1) * 100)}% do valor pedido` : '';
   const rows = [
-    ['Saque pedido na mesa', fmt(c.g), 'tot'],
-    [`Parte da mesa (${Math.round((1 - c.p) * 100)}%)`, '−' + fmt(c.firm), 'sub'],
-    [`Sua parte (${Math.round(c.p * 100)}%)`, fmt(c.mine), 'tot'],
-    ['Taxa da rede ERC-20', '−' + fmt(c.fee), 'sub'],
-    ['USDT que chega na Coinbase', fmt(c.usdt), 'tot'],
-    [`Convertido a R$ ${c.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`, brl(c.brut), 'tot'],
-    [`Taxa na venda do USDT (${(c.sp * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.spc), 'sub'],
+    ['Saque pedido na mesa', fmt(c.g), 'tot'], [`Parte da mesa (${Math.round((1 - c.p) * 100)}%)`, '−' + fmt(c.firm), 'sub'], [`Sua parte (${Math.round(c.p * 100)}%)`, fmt(c.mine), 'tot'],
+    ['Taxa da rede ERC-20', '−' + fmt(c.fee), 'sub'], ['USDT que chega na Coinbase', fmt(c.usdt), 'tot'],
+    [`Convertido a R$ ${c.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`, brl(c.brut), 'tot'], [`Taxa na venda do USDT (${(c.sp * 100).toLocaleString('pt-BR')}%)`, '−' + brl(c.spc), 'sub'],
     ...(c.auto && c.prev > 0 ? [[`Já recebido no mês (para o imposto): ${brl(c.prev)}`, '', 'info']] : []),
     ...(c.auto ? [[c.tax > 0 ? `Imposto (carnê-leão, ${Math.round(c.tax / (c.base || 1) * 1000) / 10}% deste saque)` : `Imposto (carnê-leão): isento, o mês soma ${brl(c.prev + c.base)}`, c.tax > 0 ? '−' + brl(c.tax) : 'R$ 0,00', c.tax > 0 ? 'sub' : 'info']] : []),
     ['Líquido no seu bolso', brl(c.net), 'tot']
@@ -377,58 +239,133 @@ function wShow() {
 }
 function wInit() { const w = wcfg(); $('#wPct').value = w.pct; $('#wFee').value = w.fee; $('#wFx').value = w.fx; $('#wSpread').value = w.spread; $('#wTaxMode').value = w.taxMode; }
 function rSaques() {
-  if (!$('#wGross').value) { const prof = trades.reduce((a, t) => a + net(t), 0); $('#wGross').value = prof > 50 ? prof.toFixed(2) : 100; }
-  if (!$('#wDate').value) $('#wDate').value = todayKey();
+  const masters = contas().filter(isMaster), cur = $('#wAcc').value;
+  $('#wAcc').innerHTML = (masters.length ? masters : contas()).map(c => `<option value="${esc(c.id)}">${esc(accName(c))}${c.nm ? ' · #' + esc(c.nm) : ''}</option>`).join('') + '<option value="">Sem conta</option>';
+  if (cur !== '' && [...$('#wAcc').options].some(o => o.value === cur)) $('#wAcc').value = cur;
+  if (!$('#wGross').value) $('#wGross').value = 100;
+  if (!$('#wDate').value) $('#wDate').value = today();
   wShow();
-  const list = (cfg.saques || []).slice().sort((a, b) => b.date.localeCompare(a.date));
-  const tU = list.reduce((s, x) => s + x.usdt, 0), tR = list.reduce((s, x) => s + x.net, 0), tG = list.reduce((s, x) => s + x.gross, 0);
-  const tT = list.reduce((s, x) => s + (x.tax || 0), 0);
+  const list = saques().slice().sort((a, b) => b.date.localeCompare(a.date));
+  const tU = list.reduce((s, x) => s + num(x.usdt), 0), tR = list.reduce((s, x) => s + num(x.net), 0), tG = list.reduce((s, x) => s + num(x.gross), 0), tT = list.reduce((s, x) => s + num(x.tax), 0);
   $('#wKpis').innerHTML = kpiHTML([['Saques', String(list.length)], ['Total pedido', fmt(tG)], ['Seu líquido em USDT', fmt(tU), 'pos'], ['No bolso em R$', brl(tR), 'pos'], ['Imposto (carnê-leão)', brl(tT)]]);
-  $('#wEmpty').hidden = list.length > 0;
-  $('#wTbl').hidden = !list.length;
-  $('#wTbl tbody').innerHTML = list.map(x => `<tr><td>${esc(dShort(x.date))} ${esc(x.date.slice(0, 4))}<br><small class="mute">${fmt(x.usdt)} USDT · dólar ${esc(x.fx.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}</small></td><td class="n">${fmt(x.gross)}</td><td class="n pos">${brl(x.net)}</td><td class="n"><button type="button" class="danger" data-wdel="${esc(x.id)}" aria-label="Apagar saque" title="Apagar">✕</button></td></tr>`).join('');
+  $('#wEmpty').hidden = list.length > 0; $('#wTbl').hidden = !list.length;
+  $('#wTbl tbody').innerHTML = list.map(x => { const c = contas().find(a => a.id === x.contaId);
+    return `<tr><td>${esc(dLong(x.date))}<br><small class="mute">${c ? esc(accName(c)) : 'sem conta'} · ${fmt(num(x.usdt))} USDT · dólar ${esc(num(x.fx).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))}</small></td><td class="n">${fmt(num(x.gross))}</td><td class="n pos">${brl(num(x.net))}</td><td class="n"><button type="button" class="danger" data-wdel="${esc(x.id)}" aria-label="Apagar saque" title="Apagar">✕</button></td></tr>`; }).join('');
 }
 let wst;
-function wPersist() {
-  cfg.wd = { pct: num($('#wPct').value), fee: num($('#wFee').value), fx: num($('#wFx').value), spread: num($('#wSpread').value), taxMode: $('#wTaxMode').value };
-  clearTimeout(wst); wst = setTimeout(() => DB.saveSettings({ ...cfg }).catch(() => {}), 900);
-}
+function wPersist() { cfg.wd = { pct: num($('#wPct').value), fee: num($('#wFee').value), fx: num($('#wFx').value), spread: num($('#wSpread').value), taxMode: $('#wTaxMode').value }; clearTimeout(wst); wst = setTimeout(() => DB.saveSettings({ ...cfg }).catch(() => {}), 900); }
 ['#wGross', '#wPct', '#wFee', '#wFx', '#wSpread', '#wTaxMode', '#wDate'].forEach(s => $(s).addEventListener(s === '#wTaxMode' ? 'change' : 'input', () => { wShow(); if (s !== '#wGross' && s !== '#wDate') wPersist(); }));
 async function wRate(quiet) {
   const info = $('#wRateInfo');
   try {
     info.textContent = 'Buscando cotação…';
-    const r = await fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL', { cache: 'no-store' }), d = await r.json(), q = d && d.USDBRL;
-    const v = q && parseFloat(q.bid); if (!v) throw 0;
-    $('#wFx').value = v.toFixed(4); wPersist(); wShow();
-    info.textContent = 'Dólar comercial agora: R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 4 }) + '. A Coinbase usa a cotação dela, perto disso.';
+    const r = await fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL', { cache: 'no-store' }), d = await r.json(), q = d && d.USDBRL, v = q && parseFloat(q.bid);
+    if (!v) throw 0;
+    $('#wFx').value = v.toFixed(4); wPersist(); wShow(); if (view === 'painel') render();
+    info.textContent = 'Dólar comercial agora: R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 4 }) + '.';
   } catch (e) { info.textContent = quiet ? '' : 'Não consegui buscar a cotação. Digite o valor do dólar.'; }
 }
 $('#wRate').onclick = () => wRate(false);
 $('#wSave').onclick = async () => {
   const c = wCalc(), date = $('#wDate').value;
   if (!(c.g > 0) || !date) { toast('Informe o valor e a data do saque.'); return; }
-  const item = { id: Date.now().toString(36), date, gross: c.g, pct: c.p * 100, fee: c.fee, usdt: c.usdt, fx: c.fx, spread: c.sp * 100, base: c.base, tax: c.tax, net: c.net };
-  cfg.saques = [...(cfg.saques || []), item];
-  try { await DB.saveSettings({ ...cfg }); $('#wGross').value = ''; render(); toast('Saque registrado.'); } catch (e) { cfg.saques = cfg.saques.filter(x => x !== item); toast('Não consegui salvar. Tente de novo.'); }
+  const item = { id: uid(), contaId: $('#wAcc').value, date, gross: c.g, pct: c.p * 100, fee: c.fee, usdt: c.usdt, fx: c.fx, spread: c.sp * 100, base: c.base, tax: c.tax, net: c.net };
+  const old = saques(); cfg.saques = [...old, item];
+  if (await save('Saque registrado.')) { $('#wGross').value = ''; render(); } else cfg.saques = old;
 };
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-wdel]'); if (!b) return;
-  const id = b.dataset.wdel, old = cfg.saques || [];
-  cfg.saques = old.filter(x => x.id !== id);
-  try { await DB.saveSettings({ ...cfg }); render(); toast('Saque apagado.'); } catch (x) { cfg.saques = old; toast('Não consegui apagar.'); }
+  const old = saques(); cfg.saques = old.filter(x => x.id !== b.dataset.wdel);
+  if (await save('Saque apagado.')) render(); else cfg.saques = old;
 });
 
-/* ── início ── */
+/* ── planejamento ── */
+function rPlano() {
+  $('#pPreset').innerHTML = presetOptions();
+  if (!$('#pData').value) $('#pData').value = kAdd(today(), 7);
+  const t = today(), L = planos().slice().sort((a, b) => a.data.localeCompare(b.data)), fut = L.filter(p => p.data >= t);
+  const sum = a => a.reduce((x, p) => x + num(p.preco), 0), mes = t.slice(0, 7), nextM = kAdd(mes + '-28', 5).slice(0, 7);
+  $('#pKpis').innerHTML = kpiHTML([['Compras planejadas', String(fut.length)], ['Total previsto', fmt(sum(fut)), 'neg', brl(sum(fut) * fx())], ['Ainda neste mês', fmt(sum(fut.filter(p => p.data.startsWith(mes))))], ['No próximo mês', fmt(sum(fut.filter(p => p.data.startsWith(nextM))))], ['Próximos 30 dias', fmt(sum(fut.filter(p => p.data <= kAdd(t, 30))))]]);
+  $('#planEmpty').hidden = L.length > 0;
+  $('#planList').innerHTML = L.map(p => `<div class="op plan ${p.data < t ? 'late' : ''}"><span class="d">${esc(dShort(p.data))}${p.data < t ? '<br><b class="neg" style="font-size:12px">atrasada</b>' : ''}</span><span class="m">${esc(p.mesa)} ${esc(p.modelo)} <span>${p.tam ? k$(p.tam) : ''}</span>${p.nota ? `<br><span>${esc(p.nota)}</span>` : ''}</span><span class="r"><b class="neg">−${fmt(num(p.preco))}</b><span class="pbtn"><button type="button" data-pbuy="${esc(p.id)}">Comprei</button><button type="button" class="danger" data-pdel="${esc(p.id)}" aria-label="Tirar do plano">✕</button></span></span></div>`).join('');
+  const byM = {}; fut.forEach(p => { const k = p.data.slice(0, 7); byM[k] = (byM[k] || 0) + num(p.preco); });
+  const ks = Object.keys(byM).sort(), mx = Math.max(1, ...Object.values(byM));
+  $('#pBars').innerHTML = ks.length ? ks.map(k => `<div class="brow"><span>${esc(mName(k))}</span><div class="tr"><div class="fl" style="left:0;width:${byM[k] / mx * 100}%;background:var(--loss)"></div></div><span>${fmt0(byM[k])}</span></div>`).join('') : '<p class="help">Nada planejado ainda.</p>';
+}
+$('#pPreset').onchange = e => { const v = e.target.value; if (!v) return; const [i, j] = v.split('|').map(Number), [m, mo, , sz] = PRESETS[i]; $('#pMesa').value = m; $('#pModelo').value = mo; $('#pTam').value = sz[j][0]; $('#pPreco').value = sz[j][1]; $('#pPreco').dataset.f = PRESETS[i][2]; };
+$('#pAdd').onclick = async () => {
+  const mesa = $('#pMesa').value.trim(), data = $('#pData').value, q = Math.max(1, Math.min(20, Math.round(num($('#pQtd').value) || 1)));
+  if (!mesa || !data) { toast('Informe a mesa e a data.'); return; }
+  const base = { mesa, modelo: $('#pModelo').value.trim(), tam: num($('#pTam').value), preco: num($('#pPreco').value), data, nota: $('#pNota').value.trim(), fases: num($('#pPreco').dataset.f) || (/1-step|1 step/i.test($('#pModelo').value) ? 1 : 2) };
+  const old = planos(); cfg.planos = [...old, ...Array.from({ length: q }, () => ({ id: uid(), ...base }))];
+  if (await save(q > 1 ? `${q} compras adicionadas ao plano.` : 'Adicionada ao plano.')) { $('#pNota').value = ''; $('#pQtd').value = 1; render(); } else cfg.planos = old;
+};
+document.addEventListener('click', async e => {
+  const d = e.target.closest('[data-pdel]'), b = e.target.closest('[data-pbuy]'), n = e.target.closest('[data-plan]');
+  if (n && !d && !b) { location.hash = 'planejamento'; return; }
+  if (d) { const old = planos(); cfg.planos = old.filter(p => p.id !== d.dataset.pdel); if (await save('Tirada do plano.')) render(); else cfg.planos = old; }
+  if (b) { const p = planos().find(x => x.id === b.dataset.pbuy); if (!p) return;
+    const old = { contas: contas(), planos: planos() };
+    cfg.contas = [...old.contas, { id: uid(), mesa: p.mesa, modelo: p.modelo, fases: p.fases || 2, tam: p.tam, preco: p.preco, compra: today(), status: 'f1', notas: p.nota || '' }];
+    cfg.planos = old.planos.filter(x => x.id !== p.id);
+    if (await save('Conta cadastrada. Ajuste o preço pago se usou cupom.')) { render(); openAcc(cfg.contas[cfg.contas.length - 1].id); } else Object.assign(cfg, old); }
+});
+
+/* ── calendário ── */
+function events() {
+  const ev = [];
+  contas().forEach(c => { const n = accName(c);
+    if (c.compra) ev.push({ k: c.compra, t: 'buy', v: -num(c.preco), txt: `Compra · ${n}`, id: c.id });
+    if (fases(c) === 2 && c.f1) ev.push({ k: c.f1, t: 'ok', txt: `Fase 1 aprovada · ${n}`, id: c.id });
+    if (fases(c) === 2 && c.f2) ev.push({ k: c.f2, t: 'ok', txt: `Fase 2 aprovada · ${n}`, id: c.id });
+    if (c.mdate) ev.push({ k: c.mdate, t: 'ok', txt: `Virou financiada · ${n}`, id: c.id });
+    if (c.fim && !ativa(c)) ev.push({ k: c.fim, t: 'bad', txt: `${ST[c.status]} · ${n}`, id: c.id });
+    if (num(c.reemb) && c.mdate) {} });
+  saques().forEach(s => { const c = contas().find(a => a.id === s.contaId); ev.push({ k: s.date, t: 'pay', v: num(s.usdt), txt: `Saque · ${c ? accName(c) : 'sem conta'} · ${brl(num(s.net))}` }); });
+  planos().forEach(p => ev.push({ k: p.data, t: 'plan', v: -num(p.preco), txt: `Planejada · ${p.mesa} ${p.modelo} ${p.tam ? k$(p.tam) : ''}` }));
+  return ev;
+}
+function rCal() {
+  const ev = events(), m = calM, first = m + '-01', t = today();
+  $('#calTitle').textContent = mLong(m);
+  const inM = ev.filter(e => e.k.startsWith(m)), sum = (f) => inM.filter(f).reduce((a, e) => a + (e.v || 0), 0);
+  $('#calKpis').innerHTML = kpiHTML([['Saques no mês', fmt(sum(e => e.t === 'pay')), 'pos', `${inM.filter(e => e.t === 'pay').length} ${inM.filter(e => e.t === 'pay').length === 1 ? 'saque' : 'saques'}`], ['Compras no mês', fmt(-sum(e => e.t === 'buy')), 'neg', `${inM.filter(e => e.t === 'buy').length} ${inM.filter(e => e.t === 'buy').length === 1 ? 'conta' : 'contas'}`], ['Planejado no mês', fmt(-sum(e => e.t === 'plan'))], ['Resultado do mês', sfmt(sum(e => e.t === 'pay' || e.t === 'buy')), sum(e => e.t === 'pay' || e.t === 'buy') >= 0 ? 'pos' : 'neg'], ['Aprovações no mês', String(inM.filter(e => e.t === 'ok').length)]]);
+  const w0 = (kDate(first).getUTCDay() + 6) % 7; let start = kAdd(first, -w0), h = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(d => `<div class="h">${d}</div>`).join('');
+  for (let i = 0; i < 42; i++) { const k = kAdd(start, i); if (i >= 35 && !k.startsWith(m)) break;
+    const de = ev.filter(e => e.k === k), pay = de.filter(e => e.t === 'pay').reduce((a, e) => a + e.v, 0), buy = de.filter(e => e.t === 'buy').reduce((a, e) => a + e.v, 0);
+    h += `<button type="button" class="eday ${k.startsWith(m) ? '' : 'out'} ${k === t ? 'today' : ''} ${k === calDay ? 'sel' : ''} ${pay ? 'g' : ''}" data-day="${k}"><span class="n">${+k.slice(8)}</span>${pay ? `<span class="v pos">+${fmt0(pay)}</span>` : ''}${buy ? `<span class="v neg">${fmt0(buy)}</span>` : ''}<span class="dots">${de.map(e => `<i class="d-${e.t}"></i>`).join('')}</span></button>`; }
+  $('#cal').innerHTML = h;
+  const dl = ev.filter(e => e.k === calDay);
+  $('#dayTitle').textContent = cap(kDate(calDay).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', timeZone: 'UTC' }));
+  $('#dayList').innerHTML = dl.length ? dl.map(e => `<div class="op" ${e.id ? `data-acc="${esc(e.id)}"` : ''}><span class="d"><i class="dot2 d-${e.t}"></i></span><span class="m">${esc(e.txt)}</span><span class="r">${e.v ? `<b class="${e.v > 0 ? 'pos' : 'neg'}">${sfmt(e.v)}</b>` : ''}</span></div>`).join('') : '<p class="empty">Nada neste dia.</p>';
+}
+$('#cal').onclick = e => { const b = e.target.closest('[data-day]'); if (b) { calDay = b.dataset.day; rCal(); } };
+$('#calPrev').onclick = () => { calM = kAdd(calM + '-01', -1).slice(0, 7); rCal(); };
+$('#calNext').onclick = () => { calM = kAdd(calM + '-28', 5).slice(0, 7); rCal(); };
+$('#calToday').onclick = () => { calM = today().slice(0, 7); calDay = today(); rCal(); };
+
+/* ── ajustes ── */
+$('#logout').onclick = async () => { await DB.signOut(); location.replace('index.html'); };
+$('#savePw').onclick = async () => { const p = $('#newPw').value; if (p.length < 8) { toast('Use pelo menos 8 caracteres.'); return; } try { await DB.setPassword(p); $('#newPw').value = ''; toast('Senha trocada.'); } catch (e) { toast('Não consegui trocar a senha.'); } };
+$('#export').onclick = () => { const blob = new Blob([JSON.stringify({ app: 'diario-mesas', exported: new Date().toISOString(), settings: cfg }, null, 1)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'diario-mesas-' + today() + '.json'; document.body.appendChild(a); a.click(); a.remove(); };
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const d = JSON.parse(await f.text()), s = d.settings || d; if (!s || typeof s !== 'object' || !(s.contas || s.saques || s.planos)) { toast('Esse arquivo não é um backup do diário.'); return; }
+    const old = cfg; cfg = { ...cfg, contas: s.contas || [], saques: s.saques || [], planos: s.planos || [], wd: s.wd || cfg.wd };
+    if (await save('Backup restaurado.')) { wInit(); render(); } else cfg = old;
+  } catch (x) { toast('Não consegui ler esse arquivo.'); }
+};
+
+/* ── navegação e início ── */
+function route() { const h = location.hash.slice(1); view = TITLES[h] ? h : 'painel'; render(); window.scrollTo(0, 0); }
+window.addEventListener('hashchange', route);
+function fillLists() { const ms = [...new Set([...PRESETS.map(p => p[0]), ...contas().map(c => c.mesa)].filter(Boolean))], mo = [...new Set([...PRESETS.map(p => p[1]), ...contas().map(c => c.modelo)].filter(Boolean))]; $('#dlMesas').innerHTML = ms.map(x => `<option value="${esc(x)}">`).join(''); $('#dlModelos').innerHTML = mo.map(x => `<option value="${esc(x)}">`).join(''); }
 (async () => {
   const s = await DB.session().catch(() => null);
   if (!s) { location.replace('index.html'); return; }
   $('#who').textContent = s.email;
   if (s.demo) note('Modo demonstração: os dados ficam só neste navegador.');
-  try {
-    const [st, tr] = await Promise.all([DB.loadSettings(), DB.loadTrades()]);
-    if (st) cfg = { ...DEF, ...st }; trades = tr;
-  } catch (e) { note('Não consegui carregar seus dados agora. Atualize a página para tentar de novo.'); }
-  wInit(); route(); wRate(true);
+  try { const st = await DB.loadSettings(); if (st) cfg = st; } catch (e) { note('Não consegui carregar seus dados agora. Atualize a página para tentar de novo.'); }
+  fillLists(); wInit(); route(); wRate(true);
 })();
 }
